@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""이벤트 0토큰 수집·2중 핑거프린트 중복제거 파이프라인 (collector.py)
+
+* HTTP만 사용(브라우저 0회 · LLM 토큰 0) · robots.txt 준수 · 요청 간 2초 간격 · 소스 순차 처리.
+* 영구 SQLite DB(seen_events.db)에 정규화 URL(fp_url) + (agency, title_ngram)(fp_title) 2중 핑거프린트 저장.
+* 개인정보·개인 전용 규정은 이 스크립트/DB/public_events.json 에 넣지 않는다.
+
+실행:
+  python3 scripts/event_pipeline/collector.py            # 수집 + public_events.json 갱신
+  python3 scripts/event_pipeline/collector.py --dry-run
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import requests
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import common as cm  # noqa: E402
+import parsers  # noqa: E402
+from sources import SOURCES  # noqa: E402
+
+WORKSPACE = HERE.parents[1]
+DEFAULT_DB = HERE / "seen_events.db"
+REPORTS_DIR = WORKSPACE / "reports"
+DIST_DIR = HERE / "dist"
+
+UA = "tikkle-collector/1.0 (+https://github.com/deepstriker88/tikkle/issues)"
+HEADERS = {
+    "User-Agent": UA,
+    "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.4",
+    "Accept": "*/*",
+}
+
+PLATFORM_DEFAULT_ANNOUNCE = {
+    "instagram": "해당 인스타 게시물·DM/댓글",
+    "youtube": "유튜브 커뮤니티·고정댓글",
+    "blog": "블로그 댓글 답글·쪽지·이메일",
+    "survey": "기관 공지·이메일",
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid TEXT UNIQUE,
+  fp_url TEXT,
+  fp_title TEXT,
+  agency TEXT, agency_norm TEXT,
+  title TEXT, title_norm TEXT, title_core TEXT,
+  prize TEXT, winners TEXT,
+  deadline TEXT, announce_date TEXT, announce_channel TEXT,
+  method TEXT, url TEXT, platform TEXT, source_site TEXT, sources TEXT,
+  flags TEXT, region_limit TEXT,
+  is_over_50k INTEGER, winner_count INTEGER,
+  first_seen TEXT, last_seen TEXT, seen_count INTEGER DEFAULT 1, updated_at TEXT,
+  public_ok INTEGER DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_fp_url ON events(fp_url) WHERE fp_url IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_events_title_norm ON events(title_norm);
+CREATE INDEX IF NOT EXISTS idx_events_first_seen ON events(first_seen);
+CREATE TABLE IF NOT EXISTS event_ngrams (
+  event_id INTEGER, ngram_hash TEXT, PRIMARY KEY(event_id, ngram_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_event_ngram ON event_ngrams(ngram_hash);
+CREATE TABLE IF NOT EXISTS ref_urls (url_key TEXT PRIMARY KEY, src TEXT);
+CREATE TABLE IF NOT EXISTS ref_ngrams (ngram_hash TEXT, line_id TEXT, src TEXT);
+CREATE INDEX IF NOT EXISTS idx_ref_ngram ON ref_ngrams(ngram_hash);
+CREATE TABLE IF NOT EXISTS robots (host TEXT PRIMARY KEY, robots_url TEXT, status INTEGER, body TEXT, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT, date TEXT,
+  sources_ok INTEGER, sources_fail INTEGER, fetched INTEGER, new_count INTEGER, dup_count INTEGER,
+  duration_ms INTEGER, details TEXT
+);
+"""
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def decode_body(r) -> str:
+    """응답 본문 디코딩 — Content-Type 에 charset 이 없을 때 requests 가 ISO-8859-1 로 읽어 한글이 깨지는 것을 막는다."""
+    ctype = (r.headers.get("content-type") or "").lower()
+    if "charset=" in ctype:
+        return r.text
+    raw = r.content or b""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        head = raw[:4096].lower()
+        if b"charset=euc-kr" in head or b"charset=cp949" in head or b"charset=ks_c_5601" in head:
+            return raw.decode("cp949", errors="replace")
+        enc = r.apparent_encoding or "utf-8"
+        return raw.decode(enc, errors="replace")
+
+
+def set_meta(conn, k, v):
+    conn.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (k, str(v)))
+
+
+def get_meta(conn, k, default=None):
+    r = conn.execute("SELECT value FROM meta WHERE key=?", (k,)).fetchone()
+    return r["value"] if r else default
+
+
+def uid_of(fp_url: str | None, fp_title: str) -> str:
+    return "evt_" + hashlib.sha1(((fp_url or "") + "|" + fp_title).encode("utf-8")).hexdigest()[:12]
+
+
+def repair_db(conn) -> dict:
+    """DB 1회성 정리(멱등) — 실행 후 수집을 다시 돌리면 삭제된 깨진 행은 정상 재파싱된다.
+
+    * 인코딩 깨짐(mojibake) 행 삭제 → 다음 수집에서 정상 재파싱
+    * winners '0' → NULL, winner_count 0 → NULL
+    * method / announcement_channel 의 공개 금지 문자열(개인 이력·이름·핸들) 제거
+    * event_ngrams 전체 재구축(새 make_ngrams)
+    """
+    deny = cm.load_deny()
+    stats = {"mojibake_deleted": 0, "winners0_fixed": 0, "scrubbed": 0, "ngrams_rebuilt": 0}
+    bad_ids = []
+    for r in conn.execute("SELECT id, title, agency, prize FROM events").fetchall():
+        if any(cm.looks_mojibake(r[k]) for k in ("title", "agency", "prize")):
+            bad_ids.append(r["id"])
+    for eid in bad_ids:
+        conn.execute("DELETE FROM event_ngrams WHERE event_id=?", (eid,))
+        conn.execute("DELETE FROM events WHERE id=?", (eid,))
+    stats["mojibake_deleted"] = len(bad_ids)
+    cur = conn.execute("UPDATE events SET winners=NULL WHERE winners='0'")
+    stats["winners0_fixed"] += cur.rowcount
+    cur = conn.execute("UPDATE events SET winner_count=NULL WHERE winner_count=0")
+    stats["winners0_fixed"] += cur.rowcount
+    for r in conn.execute("SELECT id, method, announce_channel FROM events").fetchall():
+        changes = {}
+        for k in ("method", "announce_channel"):
+            v = r[k] or ""
+            if v and deny.text_violations(v):
+                nv = deny.strip_from(cm.sanitize_text(v), include_org=True)
+                if nv != v:
+                    changes[k] = nv
+        if changes:
+            sets = ", ".join(f"{k}=?" for k in changes)
+            conn.execute(f"UPDATE events SET {sets} WHERE id=?", (*changes.values(), r["id"]))
+            stats["scrubbed"] += 1
+    conn.commit()
+    conn.execute("DELETE FROM event_ngrams")
+    n = 0
+    for r in conn.execute("SELECT id, title_core FROM events").fetchall():
+        hs = cm.ngram_hash(r["title_core"] or "")
+        if hs:
+            conn.executemany("INSERT OR IGNORE INTO event_ngrams(event_id, ngram_hash) VALUES(?,?)",
+                             [(r["id"], h) for h in hs])
+            n += len(hs)
+    stats["ngrams_rebuilt"] = n
+    conn.commit()
+    return stats
+
+
+def ensure_seeded(conn, today: datetime.date) -> None:
+    """공개 전용 수집기: 별도 시드 없음(수집 소스에서 채움). 호환용 seeded 플래그만 기록."""
+    if get_meta(conn, "seeded") == "1":
+        return
+    set_meta(conn, "seeded", "1")
+    set_meta(conn, "seeded_at", cm.now_kst().isoformat(timespec="seconds"))
+    conn.commit()
+
+
+# ──────────────────────────────────────────────────────────────
+# robots.txt · HTTP
+# ──────────────────────────────────────────────────────────────
+def robots_allowed(conn, url: str, session: requests.Session, timeout: float, delay: float,
+                   last_req: list[float]) -> tuple[bool, str]:
+    pu = urlparse(url)
+    host = (pu.netloc or "").lower()
+    today_iso = cm.today_kst().isoformat()
+    row = conn.execute("SELECT status, body, fetched_at FROM robots WHERE host=?", (host,)).fetchone()
+    if row and str(row["fetched_at"] or "").startswith(today_iso):
+        status, body = row["status"], row["body"] or ""
+    else:
+        robots_url = f"{pu.scheme}://{host}/robots.txt"
+        wait = delay - (time.time() - last_req[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            r = session.get(robots_url, timeout=timeout)
+            last_req[0] = time.time()
+            status, body = r.status_code, (r.text or "")[:200000]
+        except Exception:
+            status, body = 0, ""
+        conn.execute("""INSERT INTO robots(host, robots_url, status, body, fetched_at) VALUES(?,?,?,?,?)
+                        ON CONFLICT(host) DO UPDATE SET status=excluded.status, body=excluded.body,
+                        fetched_at=excluded.fetched_at""",
+                     (host, robots_url, status, body, cm.now_kst().isoformat(timespec="seconds")))
+        conn.commit()
+    if status != 200 or not body.strip():
+        return True, f"robots {status} (규칙 없음 → 허용)"
+    # 작은 파서: User-agent 그룹 중 '*' 또는 우리 UA 토큰
+    groups, agents, rules = [], [], []
+    for line in body.splitlines():
+        line = line.split("#")[0].strip()
+        if not line or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        k, v = k.strip().lower(), v.strip()
+        if k == "user-agent":
+            if rules:
+                groups.append((agents, rules)); agents, rules = [], []
+            agents.append(v.lower())
+        elif k in ("allow", "disallow"):
+            rules.append((k, v))
+    if rules:
+        groups.append((agents, rules))
+    active = []
+    for ags, rs in groups:
+        if "*" in ags or any("pickleeventpipeline" in a for a in ags):
+            active.extend(rs)
+    if not active:
+        return True, "robots 200 (해당 규칙 없음 → 허용)"
+    path = pu.path or "/"
+    if pu.query:
+        path += "?" + pu.query
+    best = None
+    for k, v in active:
+        if v == "":
+            continue
+        if path.startswith(v):
+            if best is None or len(v) > len(best[1]):
+                best = (k, v)
+    if best and best[0] == "disallow":
+        return False, f"robots Disallow {best[1]}"
+    return True, "robots 허용"
+
+
+def polite_get(session: requests.Session, url: str, timeout: float, delay: float,
+               last_req: list[float], retries: int = 1) -> requests.Response:
+    last_err = None
+    for attempt in range(retries + 1):
+        wait = delay - (time.time() - last_req[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            r = session.get(url, timeout=timeout)
+            last_req[0] = time.time()
+            if r.status_code >= 500 and attempt < retries:
+                time.sleep(max(delay, 2.0))
+                continue
+            return r
+        except Exception as e:
+            last_req[0] = time.time()
+            last_err = e
+            if attempt < retries:
+                time.sleep(max(delay, 2.0))
+    raise last_err  # type: ignore
+
+
+# ──────────────────────────────────────────────────────────────
+# 후보 정규화·중복 판정·저장
+# ──────────────────────────────────────────────────────────────
+def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
+    org = cm.clean(cand.get("org"))
+    title = cm.clean(cand.get("title"))
+    prize = cm.clean(cand.get("prize"))
+    winners = cm.clean(cand.get("winners"))
+    if str(winners).strip() in ("0", "0명"):
+        winners = ""  # 한푼줍줍 data-winners="0" 은 '0명'이 아니라 '미공개'
+    url = cm.clean(cand.get("url"))
+    steps = cand.get("steps") or []
+    how = cm.clean(cand.get("how"))
+    method = how
+    if steps:
+        st = " → ".join(str(s) for s in steps if str(s).strip())
+        if st and st not in method:
+            method = (method + " | " if method else "") + st
+    if not method:
+        method = cm.clean(f"{cand.get('channel') or ''}".strip())
+    deadline = cm.parse_date(cand.get("deadline"), today)
+    announce = cm.parse_date(cand.get("announce"), today)
+    media = cm.classify_media(cand, url)
+    platform = cm.PUBLIC_PLATFORMS.get(media, "survey")
+    text_all = " ".join(str(x) for x in [title, org, prize, how, cand.get("note"), " ".join(map(str, steps))] if x)
+    flags = sorted(set(cm.detect_flags(text_all)) | set(f for f in (cand.get("extra_flags") or []) if f))
+    region_limit = cm.region_limit_of(text_all) if "region" in flags else None
+    ptype = cm.prize_type_of(f"{prize} {winners}")
+    if not prize and not winners:
+        ptype = "금액미표기(모호)"
+    is_over = 1 if ptype == "5만원초과" else (0 if ptype == "5만원이하(비과세)" else None)
+    wc = cm.parse_winner_count(f"{prize} {winners}")
+    if wc is None:
+        m = re.search(r"\d+", winners or "")
+        wc = int(m.group(0)) if m else None
+    if wc == 0:
+        wc = None
+    if not winners and wc is None:
+        pass
+    org_norm = cm.norm_org(org)
+    core = cm.title_core(title, org)
+    ngrams = cm.make_ngrams(core)
+    fp_title = cm.fp_title_hash(org_norm, ngrams)
+    fp_url = cm.url_key(url) if url else None
+    uid = uid_of(fp_url, fp_title) if fp_url else uid_of(None, fp_title + "|" + cm.norm_nospace(title))
+    ann_channel = PLATFORM_DEFAULT_ANNOUNCE.get(platform, "기관 공지·이메일")
+    return {
+        "uid": uid, "fp_url": fp_url, "fp_title": fp_title,
+        "agency": org[:120], "agency_norm": org_norm[:80],
+        "title": title[:240], "title_norm": cm.norm_title(title)[:240], "title_core": core[:240],
+        "prize": prize[:240], "winners": winners[:120],
+        "deadline": deadline, "announce_date": announce, "announce_channel": ann_channel[:120],
+        "method": cm.sanitize_text(method, 240), "url": url[:600], "platform": platform,
+        "source_site": src["name"], "sources": [src["name"]],
+        "flags": flags, "region_limit": region_limit,
+        "is_over_50k": is_over, "winner_count": wc,
+        "ngram_hashes": cm.ngram_hash(core),
+        "ngram_count": len(ngrams),
+    }
+
+
+def find_duplicate(conn, rec: dict, ngram_hashes: list[str]) -> tuple[bool, str, int | None]:
+    # (1) 정규화 URL 일치
+    if rec["fp_url"]:
+        r = conn.execute("SELECT id FROM events WHERE fp_url=?", (rec["fp_url"],)).fetchone()
+        if r:
+            return True, "url:events", r["id"]
+        r = conn.execute("SELECT src FROM ref_urls WHERE url_key=?", (rec["fp_url"],)).fetchone()
+        if r:
+            return True, f"url:seed({r['src']})", None
+    # (2) 제목 정규화 완전 일치(기관 일치·표지 불일치 없음까지 확인 — 타 기관 동명 이벤트 오탐 금지)
+    tn = rec["title_norm"]
+    if tn and len(tn) >= 4:
+        rows = conn.execute(
+            "SELECT id, agency, agency_norm, title, title_norm, title_core FROM events WHERE title_norm=?", (tn,)
+        ).fetchall()
+        for ev in rows:
+            if cm.title_same_event(rec["title"], rec["agency"], ev["title"], ev["agency"],
+                                   rec["title_core"], ev["title_core"]):
+                return True, "title:exact", ev["id"]
+    # (3) n-gram 블로킹 → 기관 일치·회차/매체 구분·제목 유사도로 같은 이벤트 확인
+    if ngram_hashes:
+        ph = ",".join("?" * len(ngram_hashes))
+        rows = conn.execute(
+            f"""SELECT g.event_id AS eid, COUNT(*) AS c FROM event_ngrams g
+                WHERE g.ngram_hash IN ({ph}) GROUP BY g.event_id ORDER BY c DESC LIMIT 40""",
+            ngram_hashes).fetchall()
+        for row in rows:
+            ev = conn.execute(
+                "SELECT id, agency, agency_norm, title, title_norm, title_core FROM events WHERE id=?",
+                (row["eid"],)).fetchone()
+            if not ev:
+                continue
+            if cm.title_same_event(rec["title"], rec["agency"], ev["title"], ev["agency"],
+                                   rec["title_core"], ev["title_core"]):
+                return True, f"title:similar({row['c']})", ev["id"]
+        # (4) ref_ngrams 라인 n-그램 보조 매칭 (10-gram 전용 · 같은 라인에서 2개 이상 일치)
+        if len(rec["title_core"]) >= 12:
+            long_hashes = cm.ngram_hash_long(rec["title_core"])
+            if long_hashes:
+                lph = ",".join("?" * len(long_hashes))
+                r = conn.execute(
+                    f"""SELECT line_id, COUNT(*) AS c FROM ref_ngrams WHERE ngram_hash IN ({lph})
+                        GROUP BY line_id HAVING c >= 2 ORDER BY c DESC LIMIT 1""",
+                    long_hashes).fetchone()
+                if r:
+                    return True, f"ngram:seed({r['c']})", None
+    return False, "", None
+
+
+def store_new(conn, rec: dict, today_iso: str) -> int:
+    now_iso = cm.now_kst().isoformat(timespec="seconds")
+    cur = conn.execute(
+        """INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
+           prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
+           sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
+           updated_at, public_ok)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+        (rec["uid"], rec["fp_url"], rec["fp_title"], rec["agency"], rec["agency_norm"], rec["title"],
+         rec["title_norm"], rec["title_core"], rec["prize"], rec["winners"], rec["deadline"],
+         rec["announce_date"], rec["announce_channel"], rec["method"], rec["url"], rec["platform"],
+         rec["source_site"], json.dumps(rec["sources"], ensure_ascii=False),
+         json.dumps(rec["flags"], ensure_ascii=False), rec["region_limit"], rec["is_over_50k"],
+         rec["winner_count"], today_iso, today_iso, 1, now_iso))
+    eid = cur.lastrowid
+    if rec["ngram_hashes"]:
+        conn.executemany("INSERT OR IGNORE INTO event_ngrams(event_id, ngram_hash) VALUES(?,?)",
+                         [(eid, h) for h in rec["ngram_hashes"]])
+    return eid
+
+
+def touch_existing(conn, eid: int, today_iso: str):
+    now_iso = cm.now_kst().isoformat(timespec="seconds")
+    conn.execute("UPDATE events SET last_seen=?, seen_count=seen_count+1, updated_at=? WHERE id=?",
+                 (today_iso, now_iso, eid))
+
+
+# ──────────────────────────────────────────────────────────────
+# 메인 수집 실행
+# ──────────────────────────────────────────────────────────────
+def run_collect(args) -> dict:
+    today = datetime.date.fromisoformat(args.date) if args.date else cm.today_kst()
+    today_iso = today.isoformat()
+    t0 = time.time()
+    db_path = Path(args.db)
+    conn = connect(db_path)
+    ensure_seeded(conn, today)
+
+    src_list = SOURCES
+    if args.sources:
+        wanted = {x.strip() for x in args.sources.split(",") if x.strip()}
+        src_list = [s for s in SOURCES if s["id"] in wanted]
+
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    last_req = [0.0]
+    total_fetched = 0
+    total_new = 0
+    total_dup = 0
+    src_stats = []
+    new_records = []
+
+    for src in src_list:
+        st = {"id": src["id"], "name": src["name"], "ok": False, "status": None, "items": 0,
+              "new": 0, "dup": 0, "error": "", "robots": ""}
+        try:
+            allowed, rnote = robots_allowed(conn, src["url"], session, args.timeout, args.delay, last_req)
+            st["robots"] = rnote
+            if not allowed:
+                st["error"] = "robots_disallow"
+                src_stats.append(st)
+                print(f"[skip] {src['id']}: {rnote}", flush=True)
+                continue
+            r = polite_get(session, src["url"], args.timeout, args.delay, last_req)
+            st["status"] = r.status_code
+            if r.status_code != 200:
+                st["error"] = f"http_{r.status_code}"
+                src_stats.append(st)
+                print(f"[fail] {src['id']}: HTTP {r.status_code}", flush=True)
+                continue
+            r.encoding = r.encoding or "utf-8"
+            text = decode_body(r)
+            parser_fn = getattr(parsers, src["parser"])
+            kwargs = dict(src.get("parser_kw") or {})
+            cands = parser_fn(text, today, **kwargs)
+            st["ok"] = True
+            st["items"] = len(cands)
+            total_fetched += len(cands)
+            for cand in cands:
+                rec = build_record(cand, src, today)
+                if not rec["title"]:
+                    continue
+                dup, how, eid = find_duplicate(conn, rec, rec["ngram_hashes"])
+                if dup:
+                    st["dup"] += 1
+                    total_dup += 1
+                    if eid:
+                        touch_existing(conn, eid, today_iso)
+                else:
+                    st["new"] += 1
+                    total_new += 1
+                    if args.dry_run:
+                        continue
+                    eid2 = store_new(conn, rec, today_iso)
+                    new_records.append((eid2, rec))
+            if not args.dry_run:
+                conn.commit()
+            print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']}", flush=True)
+        except Exception as e:
+            st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+            print(f"[err] {src['id']}: {st['error']}", flush=True)
+        src_stats.append(st)
+
+    duration_ms = int((time.time() - t0) * 1000)
+    ok = sum(1 for s in src_stats if s["ok"])
+    fail = len(src_stats) - ok
+    stats = {
+        "date": today_iso, "run_at": cm.now_kst().isoformat(timespec="seconds"),
+        "sources_total": len(src_stats), "sources_ok": ok, "sources_fail": fail,
+        "fetched": total_fetched, "new": total_new, "dup": total_dup,
+        "duration_ms": duration_ms, "dry_run": bool(args.dry_run),
+        "sources": src_stats,
+    }
+    if not args.dry_run:
+        conn.execute("""INSERT INTO runs(run_at, date, sources_ok, sources_fail, fetched, new_count, dup_count,
+                        duration_ms, details) VALUES(?,?,?,?,?,?,?,?,?)""",
+                     (stats["run_at"], today_iso, ok, fail, total_fetched, total_new, total_dup,
+                      duration_ms, json.dumps(src_stats, ensure_ascii=False)))
+        set_meta(conn, "last_run_at", stats["run_at"])
+        conn.commit()
+    conn.close()
+
+    # public_events.json + delta + pending (수집 결과 반영)
+    if not args.dry_run and not args.no_export:
+        import export_public
+        ex = export_public.build_all(db_path=db_path, today=today, dist_dir=DIST_DIR,
+                                     reports_dir=REPORTS_DIR, write_delta=True)
+        stats["export"] = ex
+
+    with open(HERE / "last_run_stats.json", "w", encoding="utf-8") as f:
+        json.dump(stats, f, ensure_ascii=False, indent=1)
+    print(f"[done] date={today_iso} sources {ok}/{len(src_stats)} ok · fetched={total_fetched} "
+          f"new={total_new} dup={total_dup} · {duration_ms/1000:.1f}s", flush=True)
+    return stats
+
+
+def main():
+    ap = argparse.ArgumentParser(description="이벤트 0토큰 수집·중복제거 파이프라인")
+    ap.add_argument("--db", default=str(DEFAULT_DB))
+    ap.add_argument("--date", default="", help="기준일 YYYY-MM-DD (기본: 오늘 KST)")
+    ap.add_argument("--delay", type=float, default=2.0, help="요청 간 최소 간격(초)")
+    ap.add_argument("--timeout", type=float, default=25.0)
+    ap.add_argument("--sources", default="", help="쉼표로 소스 id 제한")
+    ap.add_argument("--repair-db", action="store_true", help="DB 1회성 정리(mojibake 삭제·winners0·금지문자·ngram 재구축)")
+    ap.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 수집·분류만")
+    ap.add_argument("--no-export", action="store_true", help="public export 생략")
+    args = ap.parse_args()
+
+    if args.repair_db:
+        conn = connect(Path(args.db))
+        res = repair_db(conn)
+        conn.close()
+        print(json.dumps(res, ensure_ascii=False))
+        return
+
+    stats = run_collect(args)
+    # 요약 1줄(토큰 절약용)
+    bad = [s["id"] for s in stats["sources"] if not s["ok"]]
+    print(json.dumps({"new": stats["new"], "dup": stats["dup"], "fetched": stats["fetched"],
+                      "ok": stats["sources_ok"], "fail": bad}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
