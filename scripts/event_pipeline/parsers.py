@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 
 from lxml import html as LH
 
-from common import clean, parse_date
+from common import clean, parse_date, clean_agency
 
 
 def C(**kw) -> dict:
@@ -25,6 +25,8 @@ def C(**kw) -> dict:
     base.update(kw)
     for k in ("org", "title", "prize", "winners", "how", "url", "note", "channel"):
         base[k] = clean(base.get(k))
+    # 기관명 자리에 제목 앞부분 서술어가 깨져 들어온 경우(예: '신규 친구추가시', '매일 12시')는 기관 필드에서 비운다
+    base["org"] = clean(clean_agency(base.get("org"), base.get("title")))
     return base
 
 

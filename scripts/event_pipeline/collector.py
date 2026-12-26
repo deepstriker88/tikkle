@@ -298,6 +298,8 @@ def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
     text_all = " ".join(str(x) for x in [title, org, prize, how, cand.get("note"), " ".join(map(str, steps))] if x)
     flags = sorted(set(cm.detect_flags(text_all)) | set(f for f in (cand.get("extra_flags") or []) if f))
     region_limit = cm.region_limit_of(text_all) if "region" in flags else None
+    noise = cm.noise_reason(org, title, prize, deadline, method, url, flags)
+    org = cm.clean_agency(org, title)
     ptype = cm.prize_type_of(f"{prize} {winners}")
     if not prize and not winners:
         ptype = "금액미표기(모호)"
@@ -329,6 +331,7 @@ def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
         "is_over_50k": is_over, "winner_count": wc,
         "ngram_hashes": cm.ngram_hash(core),
         "ngram_count": len(ngrams),
+        "noise_reason": noise,
     }
 
 
@@ -381,20 +384,20 @@ def find_duplicate(conn, rec: dict, ngram_hashes: list[str]) -> tuple[bool, str,
     return False, "", None
 
 
-def store_new(conn, rec: dict, today_iso: str) -> int:
+def store_new(conn, rec: dict, today_iso: str, public_ok: int = 1) -> int:
     now_iso = cm.now_kst().isoformat(timespec="seconds")
     cur = conn.execute(
         """INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
            prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
            sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
            updated_at, public_ok)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (rec["uid"], rec["fp_url"], rec["fp_title"], rec["agency"], rec["agency_norm"], rec["title"],
          rec["title_norm"], rec["title_core"], rec["prize"], rec["winners"], rec["deadline"],
          rec["announce_date"], rec["announce_channel"], rec["method"], rec["url"], rec["platform"],
          rec["source_site"], json.dumps(rec["sources"], ensure_ascii=False),
          json.dumps(rec["flags"], ensure_ascii=False), rec["region_limit"], rec["is_over_50k"],
-         rec["winner_count"], today_iso, today_iso, 1, now_iso))
+         rec["winner_count"], today_iso, today_iso, 1, now_iso, public_ok))
     eid = cur.lastrowid
     if rec["ngram_hashes"]:
         conn.executemany("INSERT OR IGNORE INTO event_ngrams(event_id, ngram_hash) VALUES(?,?)",
@@ -430,12 +433,13 @@ def run_collect(args) -> dict:
     total_fetched = 0
     total_new = 0
     total_dup = 0
+    total_noise = 0
     src_stats = []
     new_records = []
 
     for src in src_list:
         st = {"id": src["id"], "name": src["name"], "ok": False, "status": None, "items": 0,
-              "new": 0, "dup": 0, "error": "", "robots": ""}
+              "new": 0, "dup": 0, "noise": 0, "error": "", "robots": ""}
         try:
             allowed, rnote = robots_allowed(conn, src["url"], session, args.timeout, args.delay, last_req)
             st["robots"] = rnote
@@ -468,7 +472,21 @@ def run_collect(args) -> dict:
                     st["dup"] += 1
                     total_dup += 1
                     if eid:
+                        if rec.get("noise_reason") and not args.dry_run:
+                            # 이미 적재된 같은 항목도 노이즈면 공개 차단(다른 정상 이벤트는 건드리지 않음)
+                            er = conn.execute(
+                                "SELECT agency,title,prize,deadline,method,url,flags FROM events WHERE id=?",
+                                (eid,)).fetchone()
+                            if er and cm.noise_reason(er["agency"], er["title"], er["prize"], er["deadline"],
+                                                      er["method"], er["url"], er["flags"]):
+                                conn.execute("UPDATE events SET public_ok=0 WHERE id=? AND public_ok=1", (eid,))
                         touch_existing(conn, eid, today_iso)
+                elif rec.get("noise_reason"):
+                    # 노이즈는 신규 적재하지 않되 중복판정용으로 public_ok=0 으로만 기록(재수집 시 resurrect 방지)
+                    st["noise"] += 1
+                    total_noise += 1
+                    if not args.dry_run:
+                        store_new(conn, rec, today_iso, public_ok=0)
                 else:
                     st["new"] += 1
                     total_new += 1
@@ -478,7 +496,7 @@ def run_collect(args) -> dict:
                     new_records.append((eid2, rec))
             if not args.dry_run:
                 conn.commit()
-            print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']}", flush=True)
+            print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']} noise={st['noise']}", flush=True)
         except Exception as e:
             st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
             print(f"[err] {src['id']}: {st['error']}", flush=True)
@@ -490,7 +508,7 @@ def run_collect(args) -> dict:
     stats = {
         "date": today_iso, "run_at": cm.now_kst().isoformat(timespec="seconds"),
         "sources_total": len(src_stats), "sources_ok": ok, "sources_fail": fail,
-        "fetched": total_fetched, "new": total_new, "dup": total_dup,
+        "fetched": total_fetched, "new": total_new, "dup": total_dup, "noise": total_noise,
         "duration_ms": duration_ms, "dry_run": bool(args.dry_run),
         "sources": src_stats,
     }
@@ -513,7 +531,7 @@ def run_collect(args) -> dict:
     with open(HERE / "last_run_stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, ensure_ascii=False, indent=1)
     print(f"[done] date={today_iso} sources {ok}/{len(src_stats)} ok · fetched={total_fetched} "
-          f"new={total_new} dup={total_dup} · {duration_ms/1000:.1f}s", flush=True)
+          f"new={total_new} dup={total_dup} noise={total_noise} · {duration_ms/1000:.1f}s", flush=True)
     return stats
 
 

@@ -751,3 +751,104 @@ class Deny:
 
 def load_deny() -> Deny:
     return Deny(DENYLIST_DEFAULT)
+
+
+# ──────────────────────────────────────────────────────────────
+# 노이즈(무경품 행정설문·뉴스 오탐·마감미표기 저품질·기관명 깨짐) 차단
+# 2026-12-26: tikkle 에 '개인정보 수집 및 보유 최소화 방안 설문'(산림청, 무경품) 같은
+# 비이벤트가 적재된 뒤, 재발 방지를 위해 수집·시드·export 공용 게이트로 추가.
+# 수집 단계에서 걸러 적재하지 않되, 이미 들어간 행도 export 에서 한 번 더 걸러 공개를 막는다.
+# ──────────────────────────────────────────────────────────────
+_PLACEHOLDER_PRIZE_RE = re.compile(
+    r"^(?:|none|null|미표기|없음|경품|경품\s*추첨|추첨|선물|링크에서\s*확인|원문\s*확인|"
+    r"경품\s*상세\s*원문\s*확인|경품\s*상세|공지\s*확인|별도\s*공지|추후\s*공지|미정|"
+    r".*공지에\s*없음.*)$", re.I)
+_REWARD_SIGNAL_RE = re.compile(
+    r"커피|아메리카노|라떼|기프티콘|기프트카드|상품권|네이버\s*페이|네페|포인트|쿠폰|금액권|교환권|"
+    r"이용권|관람권|예매권|초대권|티켓|치킨|케이크|피자|버거|아이스크림|스타벅스|메가커피|메가MGC|"
+    r"투썸|올리브영|배달의민족|배민|편의점|캐시|마일리지|굿즈|기념품|상금|지원금|적립|"
+    r"마우스|키보드|스피커|이어폰|헤드폰|스마트워치|텀블러|우산|안마의자|자동차|아이패드|갤럭시|"
+    r"에어팟|에어랩|청소기|달력|캘린더|도서|반지|목걸이|팔찌|향수|화장품|식품|과자|음료수|가방|백팩|"
+    r"패딩|니트|자켓|신발|괄사|마사지기|로션|앰플|젤리|생리대|휴지|키친타월|수세미|양말|수건|타월|"
+    r"캔들|포토카드|사인볼|숙박|호텔|리조트|선물하기|기프트|만원|천원|원권|원\s*상당")
+_SURVEY_POLICY_RE = re.compile(
+    r"설문|조사|의견|수렴|만족도|평가|심사|투표|선정|정책|공청|접수|개선|방안|어떻게|무엇|"
+    r"알려주세요|골라주세요|들려주세요|좋을까요|참여하세요|생각|어디에서|어디서|접하고|듣는다|"
+    r"수립|만들기|활성화|규제|불편")
+_NOISE_MARKETING_RE = re.compile(
+    r"마케팅\s*수신|수신\s*동의|수신동의|회원\s*가입|회원가입|신규\s*가입|신규가입|가입\s*하고|가입\s*이벤트")
+_BROKEN_AGENCY_RE = re.compile(
+    r"신규\s*친구추가|친구\s*추가|카톡\s*친구|매일\s*\d+\s*시|^사전\s*신청$|^예고|만족도$|년도$|"
+    r"^리마$|^경기도\s*자원$|^성평등가족부")
+_BROKEN_TITLE_RE = re.compile(
+    r"^\[(?:사전\s*신청|리마|경기도\s*자원|예고[^\]]{0,20}|[^\]]{0,20}만족도|[^\]]{0,20}년도|"
+    r"매일\s*\d+\s*시)\]|^(?:st\s*)?신규\s*친구추가시|카톡\s*친구\s*추가\s*이벤트")
+_JUNK_PRIZE_RE = re.compile(r"유료상품\s*이용현황|^이용현황$|^이용\s*현황")
+_NEWS_COMMUNITY_HOSTS = ("news.hada.io", "hada.io", "news.google.com")
+_SURVEY_PORTAL_HOSTS = ("epeople.go.kr", "modu.go.kr", "mvoting.seoul.go.kr")
+
+
+def _host_of(url) -> str:
+    try:
+        return (urlparse(str(url or "")).netloc or "").lower().removeprefix("www.")
+    except Exception:
+        return ""
+
+
+def agency_looks_broken(agency, title="") -> bool:
+    """기관명 자리에 제목 앞부분/일반 서술어가 깨져 들어간 경우."""
+    a = str(agency or "").strip()
+    t = str(title or "").strip()
+    if a and _BROKEN_AGENCY_RE.search(a):
+        return True
+    if t and _BROKEN_TITLE_RE.search(t):
+        return True
+    return False
+
+
+def clean_agency(agency, title="") -> str:
+    """깨진 기관명은 기관 필드에서 비운다(추정 기관명을 지어내지 않음)."""
+    a = clean(agency)
+    if a and agency_looks_broken(a, title):
+        return ""
+    return a
+
+
+def noise_reason(agency, title, prize, deadline="", method="", url="", flags=None) -> str | None:
+    """공개 이벤트가 아닌 노이즈 사유 코드(없으면 None).
+
+    - junk_prize            : 경품 필드가 '유료상품 이용현황' 같은 파싱 오탐
+    - news_community        : GeekNews/Show GN, 구글뉴스 RSS 같은 뉴스·커뮤니티 글
+    - no_prize_survey       : 경품 미표기 + 보상 신호 0 + 정책/민원/행정 설문·의견수렴·보도기사
+    - nodeadline_fee        : 마감 미표기 + 유료 플래그
+    - nodeadline_signup     : 마감 미표기 + 마케팅 수신동의/회원가입
+    - nodeadline_broken_agency : 마감 미표기 + 기관명 깨짐
+    """
+    a = str(agency or "").strip()
+    t = str(title or "").strip()
+    p = str(prize or "").strip()
+    m = str(method or "")
+    u = str(url or "")
+    h = _host_of(u)
+    if not t:
+        return None
+    if _JUNK_PRIZE_RE.search(p):
+        return "junk_prize"
+    if h in _NEWS_COMMUNITY_HOSTS or re.match(r"^Show\s+(?:GN|HN)\b", t):
+        return "news_community"
+    if _PLACEHOLDER_PRIZE_RE.match(p) and not _REWARD_SIGNAL_RE.search(t + " " + m):
+        survey_like = (bool(_SURVEY_POLICY_RE.search(t + " " + m))
+                       or h in _SURVEY_PORTAL_HOSTS
+                       or "portal" in m.lower()
+                       or bool(re.search(r"(?:^|\|)\s*article\s*(?:\||$)", m)))
+        if survey_like:
+            return "no_prize_survey"
+    if not str(deadline or "").strip():
+        fl = flags if flags is not None else []
+        if "fee" in fl:
+            return "nodeadline_fee"
+        if _NOISE_MARKETING_RE.search(t):
+            return "nodeadline_signup"
+        if agency_looks_broken(a, t):
+            return "nodeadline_broken_agency"
+    return None

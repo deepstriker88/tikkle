@@ -72,7 +72,7 @@ def row_to_public(row: sqlite3.Row, today: datetime.date) -> dict:
             wc = int(wc)
         except Exception:
             wc = None
-    agency = DENY.strip_from(cm.sanitize_text(row["agency"] or "", 80))
+    agency = DENY.strip_from(cm.sanitize_text(cm.clean_agency(row["agency"], row["title"]) or "", 80))
     title = DENY.strip_from(cm.sanitize_text(row["title"] or "", 120))
     prize = DENY.strip_from(cm.sanitize_text(row["prize"] or "", 120))
     if not title:
@@ -107,10 +107,15 @@ def build_items(conn: sqlite3.Connection, today: datetime.date):
     rows = conn.execute("SELECT * FROM events WHERE public_ok=1 ORDER BY id").fetchall()
     items = []
     seen_ids, seen_urls = set(), set()
-    dropped = {"expired": 0, "banned": 0, "no_official_url": 0, "bad": 0}
+    dropped = {"expired": 0, "banned": 0, "no_official_url": 0, "bad": 0, "noise": 0}
     pending = []
     now_iso = cm.now_kst().isoformat(timespec="seconds")
     for row in rows:
+        # 노이즈 게이트(무경품 행정설문·뉴스 오탐·마감미표기 저품질) — DB에 이미 있어도 공개 제외
+        if cm.noise_reason(row["agency"], row["title"], row["prize"], row["deadline"],
+                           row["method"], row["url"], row["flags"]):
+            dropped["noise"] += 1
+            continue
         dl = row["deadline"] or ""
         if dl:
             d = cm.to_date(dl)
@@ -253,6 +258,9 @@ def build_all(db_path: Path | str = DEFAULT_DB, today: datetime.date | None = No
     new_rows = conn.execute("SELECT * FROM events WHERE first_seen=? AND public_ok=1 ORDER BY id", (date,)).fetchall()
     new_items = []
     for r in new_rows:
+        if cm.noise_reason(r["agency"], r["title"], r["prize"], r["deadline"],
+                           r["method"], r["url"], r["flags"]):
+            continue
         dl = r["deadline"] or ""
         if dl:
             d = cm.to_date(dl)
