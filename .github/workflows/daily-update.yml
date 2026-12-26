@@ -1,0 +1,36 @@
+name: tikkle-daily-update
+on:
+  schedule:
+    - cron: "0 18 * * *"   # 매일 03:00 KST (UTC 18:00 전날)
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests lxml
+      - uses: actions/cache@v4
+        with:
+          path: scripts/event_pipeline/seen_events.db
+          key: tikkle-seen-db-${{ github.run_id }}
+          restore-keys: tikkle-seen-db-
+      - working-directory: scripts/event_pipeline
+        run: |
+          python3 collector.py
+          python3 build_public_site.py --base-url https://deepstriker88.github.io/tikkle/
+      - run: |
+          cp scripts/event_pipeline/public_site/index.html ./index.html
+          cp scripts/event_pipeline/public_site/llms.txt ./llms.txt
+          cp scripts/event_pipeline/public_site/rss.xml ./rss.xml
+          cp scripts/event_pipeline/public_site/data/*.json ./data/
+      - run: |
+          git config user.name "tikkle-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html llms.txt rss.xml data
+          git diff --cached --quiet || (git commit -m "chore: daily tikkle update" && git push)
