@@ -804,30 +804,100 @@ _YT_DATE_CTX_RE = re.compile(
     r"(" + _YT_DATE_TOK + r")")
 _YT_CUTOFF_WORD_RE = re.compile(r"(?:마감|종료|까지)\s*[:：]?\s*~?\s*(\d{1,2}\s*[월/.]\s*\d{1,2})")
 _YT_TILDE_DATE_RE = re.compile(r"~\s*(" + _YT_DATE_TOK + r")")
+# 마감·참여기간이 아닌 '이행 기간' 문맥(배송·발송·지급·이행 등) — 이런 범위는 마감일로 쓰지 않는다
+_YT_FULFILL_RE = re.compile(
+    r"배송(?!\s*비)|발송|출고|배달|지급|이행|수령|교환\s*(?:기간|처)|"
+    r"사용\s*(?:기간|기한)|이용\s*(?:기간|기한)|유효\s*(?:기간|기한)|유효기간|"
+    r"당첨자?\s*발표|발표\s*일|심사|정산|입금")
+# 범위 바로 뒤에 붙는 이행 문맥: '1/5 - 1/10 발송', '1/5~1/10까지 배송' (사이에 명사가 끼면 보지 않는다)
+_YT_FULFILL_SUFFIX_RE = re.compile(
+    r"^\s*(?:까지\s*)?(?:부터\s*)?(?:사이\s*)?(?:중\s*)?(?:에\s*)?(?:배송|발송|출고|배달|지급|이행|수령)")
+# '배송 마감: 1/5' 처럼 키워드 바로 앞에 이행 단어가 붙은 경우만 이행 마감으로 본다
+_YT_FULFILL_QUALIFIER_RE = re.compile(
+    r"(?:배송|발송|출고|배달|지급|이행|수령|교환|반품|당첨자?\s*발표|발표|심사|정산|입금)\s*$")
+# 그 자체로 참여기간임을 밝히는 표지(이행 문맥 검사 없이 인정)
+_YT_STRONG_PERIOD_RE = re.compile(r"^(?:이벤트\s*기간|응모\s*기간|행사\s*기간|접수\s*기간|이벤트\s*종료)")
+_YT_CLAUSE_SPLIT_RE = re.compile(r"[\n;·|(\[]|\s/\s|[.!?]\s|,\s")
+_YT_FULL_DATE_RE = re.compile(r"(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})")
+_YT_MD_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,2})\s*[월/.]\s*(\d{1,2})")
+
+
+def _yt_fulfillment_before(t: str, start: int, window: int = 24) -> bool:
+    """범위·날짜 앞 같은 절 안(window 글자)에 배송·발송·지급·이행 같은 이행 문맥이 있는지."""
+    pre = t[max(0, start - window):start]
+    pre = _YT_CLAUSE_SPLIT_RE.split(pre)[-1]
+    return bool(_YT_FULFILL_RE.search(pre))
+
+
+def _yt_range_post_is_fulfillment(t: str, end: int) -> bool:
+    """범위 바로 뒤 같은 절 안에 이행(배송·발송·지급·이행) 문맥이 붙는지."""
+    post = _YT_CLAUSE_SPLIT_RE.split(t[end:end + 16])[0]
+    return bool(post) and bool(_YT_FULFILL_SUFFIX_RE.search(post) or _YT_FULFILL_RE.search(post))
+
+
+def _yt_range_end_date(start_tok: str, end_tok: str, today=None) -> str:
+    """범위의 끝 날짜를 반환(연도 상속 포함).
+
+    시작날짜에 연도가 명시되고 끝날짜가 연도 생략형이면 시작 연도를 상속한다
+    — 예: '2026.12.20 ~ 12.31' → 2026-12-31, '2026.12.20 ~ 1.5' → 2027-01-05(연말→연초 +1년).
+    끝날짜에 연도가 명시돼 있으면 그 연도를 그대로 쓴다.
+    """
+    today = today or cm.today_kst()
+    if _YT_FULL_DATE_RE.search(end_tok):
+        return parse_date(end_tok, today)
+    sf = _YT_FULL_DATE_RE.search(start_tok)
+    em = _YT_MD_TOKEN_RE.search(end_tok)
+    if sf and em:
+        sy, smon, sday = int(sf.group(1)), int(sf.group(2)), int(sf.group(3))
+        emon, eday = int(em.group(1)), int(em.group(2))
+        ey = sy + (1 if (emon, eday) < (smon, sday) else 0)
+        try:
+            return datetime.date(ey, emon, eday).isoformat()
+        except ValueError:
+            return ""
+    return parse_date(end_tok, today)
 
 
 def yt_extract_deadline(text: str, today=None) -> str:
     """마감 문맥(기간 범위·마감·종료·까지·~)이 붙은 날짜만 마감일로 추출(추정값, 없으면 '').
 
-    * '이벤트 기간: 12/20 ~ 12/31' 같은 기간 범위는 시작일이 아니라 종료일(12/31)을 반환한다.
-    * 단일 날짜 문맥(마감: 12/31, ~12/31)은 범위가 없을 때만 사용한다.
+    * '이벤트 기간: 12/20 ~ 12/31' 같은 참여기간 범위는 시작일이 아니라 종료일(12/31)을 반환한다.
+    * 명시 마감 키워드(마감: 12/31)와 참여기간 범위를 우선하고, 배송·발송·지급·이행 기간 문맥은 제외한다.
+    * 범위 끝날짜가 연도 생략형이면 시작날짜의 연도를 상속한다('2026.12.20 ~ 12.31' → 2026-12-31).
     """
     t = clean(text or "")
     if not t:
         return ""
-    # 1) 기간 범위 우선 → 종료일(group 2)
-    for rx in (_YT_RANGE_CTX_RE, _YT_RANGE_RE):
+    # 1) 참여기간 문맥이 붙은 범위 → 종료일(group 2). '배송 기간' 처럼 바로 앞이 이행 문맥이면 건너뛴다.
+    for m in _YT_RANGE_CTX_RE.finditer(t):
+        if not _YT_STRONG_PERIOD_RE.match(m.group(0)) and \
+                _YT_FULFILL_QUALIFIER_RE.search(t[max(0, m.start() - 12):m.start()]):
+            continue
+        d = _yt_range_end_date(m.group(1), m.group(2), today)
+        if d:
+            return d
+    # 2) 명시 마감 키워드 + 단일 날짜 (마감: 12/31, 종료 12/31) — 문맥 없는 범위보다 우선
+    for rx in (_YT_DATE_CTX_RE, _YT_CUTOFF_WORD_RE):
         for m in rx.finditer(t):
-            d = parse_date(m.group(2), today)
-            if d:
-                return d
-    # 2) 단일 날짜 문맥
-    for rx in (_YT_DATE_CTX_RE, _YT_CUTOFF_WORD_RE, _YT_TILDE_DATE_RE):
-        m = rx.search(t)
-        if m:
+            if _YT_FULFILL_QUALIFIER_RE.search(t[max(0, m.start() - 8):m.start()]):
+                continue
             d = parse_date(m.group(1), today)
             if d:
                 return d
+    # 3) 문맥 없는 범위('12/20 ~ 12/31') — 앞·뒤가 배송·발송·지급·이행 문맥이면 제외
+    for m in _YT_RANGE_RE.finditer(t):
+        if _yt_fulfillment_before(t, m.start()) or _yt_range_post_is_fulfillment(t, m.end()):
+            continue
+        d = _yt_range_end_date(m.group(1), m.group(2), today)
+        if d:
+            return d
+    # 4) '~1/2 까지' 같은 단일 날짜 문맥
+    for m in _YT_TILDE_DATE_RE.finditer(t):
+        if _yt_fulfillment_before(t, m.start()) or _yt_range_post_is_fulfillment(t, m.end()):
+            continue
+        d = parse_date(m.group(1), today)
+        if d:
+            return d
     return ""
 
 

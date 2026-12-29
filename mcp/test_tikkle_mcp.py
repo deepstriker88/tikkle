@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -297,24 +298,37 @@ class ToolTests(unittest.TestCase):
             self.assertIn("상품권", hay)
 
     def test_get_closing_soon(self) -> None:
+        # 스냅샷 d_day 가 아니라 현재 KST 날짜와 deadline 의 차이로 거른다
+        today = tm._kst_date()
+
+        def expected(days: int, platform: str | None = None) -> int:
+            return sum(
+                1 for e in self.events
+                if isinstance(e, dict) and tm._in_days(e, days)
+                and (platform is None or e.get("platform") == platform)
+            )
+
         p = self.call("get_closing_soon", {"days": 0, "limit": 50})
         self.assertTrue(all(i["d_day"] == 0 for i in p["items"]))
-        self.assertEqual(p["total_matched"], sum(1 for e in self.events if e["d_day"] == 0))
+        self.assertEqual(p["total_matched"], expected(0))
         self.assertEqual(p["days"], 0)
 
         p3 = self.call("get_closing_soon", {"days": 3, "limit": 50})
-        self.assertEqual(p3["total_matched"], sum(1 for e in self.events if e["d_day"] is not None and 0 <= e["d_day"] <= 3))
-        self.assertEqual(p3["total_matched"], self.meta["closing_soon"])
-        self.assertEqual(p3["count"], 50)
+        self.assertEqual(p3["total_matched"], expected(3))
+        self.assertEqual(p3["count"], min(50, p3["total_matched"]))
         self.assertEqual([i["d_day"] for i in p3["items"]], sorted(i["d_day"] for i in p3["items"]))
+        for item in p3["items"]:
+            self.assertTrue(0 <= item["d_day"] <= 3)
+            self.assertEqual(item["d_day"], (date.fromisoformat(item["deadline"]) - today).days)
 
         pb = self.call("get_closing_soon", {"days": 1, "channel": "blog", "limit": 50})
+        self.assertEqual(pb["total_matched"], expected(1, "blog"))
         self.assertTrue(all(i["platform"] == "blog" and i["d_day"] <= 1 for i in pb["items"]))
 
         # 기본값 days=3
         pd = self.call("get_closing_soon", {})
         self.assertEqual(pd["days"], 3)
-        self.assertEqual(pd["count"], 20)
+        self.assertEqual(pd["count"], min(20, pd["total_matched"]))
 
     def test_get_high_value(self) -> None:
         p = self.call("get_high_value", {})
@@ -532,6 +546,80 @@ class InProcessSecurityTests(unittest.TestCase):
             self.assertNotIn(banned, source, f"금지 패턴: {banned}")
         # 내장 open()·파일 쓰기 호출이 없어야 한다(urlopen·opener.open 같은 urllib 호출만).
         self.assertEqual(re.findall(r"(?<![A-Za-z_.])open\(", source), [])
+
+
+class RemainingDaysTests(unittest.TestCase):
+    """PR #3 Codex P2 — 스냅샷 d_day 대신 deadline 과 현재 KST 날짜로 남은 일수를 계산한다."""
+
+    def test_stale_snapshot_d_day_is_recomputed(self) -> None:
+        # 전날 생성된 스냅샷: deadline 12-29 는 d_day=0, deadline 12-30 은 d_day=1 로 굳어 있다
+        now = datetime(2026, 12, 30, 0, 5, tzinfo=tm.KST)
+        stale_d0 = {"deadline": "2026-12-29", "d_day": 0}  # 어제 D-0 → 오늘은 이미 마감
+        stale_d1 = {"deadline": "2026-12-30", "d_day": 1}  # 어제 D-1 → 오늘 D-0
+        self.assertEqual(tm._remaining_days(stale_d0, now), -1)
+        self.assertEqual(tm._remaining_days(stale_d1, now), 0)
+        self.assertFalse(tm._in_days(stale_d0, 0, now))
+        self.assertTrue(tm._in_days(stale_d1, 0, now))
+
+    def test_kst_midnight_boundary_2359_vs_0005(self) -> None:
+        event = {"deadline": "2026-12-31", "d_day": 2}
+        before = datetime(2026, 12, 30, 23, 59, tzinfo=tm.KST)
+        after = datetime(2026, 12, 31, 0, 5, tzinfo=tm.KST)
+        self.assertEqual(tm._remaining_days(event, before), 1)
+        self.assertEqual(tm._remaining_days(event, after), 0)
+        self.assertTrue(tm._in_days(event, 1, before))
+        self.assertTrue(tm._in_days(event, 0, after))
+        # 자정을 넘기면 하루가 줄어 days=0 필터 결과가 갈린다
+        next_event = {"deadline": "2027-01-01", "d_day": 3}
+        self.assertEqual(tm._remaining_days(next_event, before), 2)
+        self.assertEqual(tm._remaining_days(next_event, after), 1)
+        self.assertFalse(tm._in_days(next_event, 0, before))
+        self.assertFalse(tm._in_days(next_event, 0, after))
+
+    def test_utc_now_uses_kst_date(self) -> None:
+        # 2026-12-30 15:05 UTC = 2026-12-31 00:05 KST → KST 날짜(12-31) 기준 D-0
+        now_utc = datetime(2026, 12, 30, 15, 5, tzinfo=timezone.utc)
+        self.assertTrue(tm._in_days({"deadline": "2026-12-31", "d_day": 2}, 0, now_utc))
+        self.assertEqual(tm._remaining_days({"deadline": "2026-12-31", "d_day": 2}, now_utc), 0)
+
+    def test_falls_back_to_snapshot_d_day_only_without_deadline(self) -> None:
+        now = datetime(2026, 12, 30, 0, 5, tzinfo=tm.KST)
+        self.assertTrue(tm._in_days({"deadline": None, "d_day": 1}, 3, now))
+        self.assertFalse(tm._in_days({"deadline": None, "d_day": 5}, 3, now))
+        self.assertTrue(tm._in_days({"deadline": "bad-date", "d_day": 1}, 3, now))
+        self.assertFalse(tm._in_days({"deadline": None, "d_day": None}, 3, now))
+        self.assertFalse(tm._in_days({"deadline": None, "d_day": True}, 3, now))
+
+    def test_tools_use_current_kst_date_and_return_current_d_day(self) -> None:
+        events = [
+            {"id": "a", "platform": "blog", "deadline": "2026-12-29", "d_day": 0, "title": "어제 마감"},
+            {"id": "b", "platform": "blog", "deadline": "2026-12-30", "d_day": 1, "title": "오늘 마감"},
+            {"id": "c", "platform": "youtube", "deadline": "2027-01-02", "d_day": 4, "title": "사흘 뒤"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "events.json").write_text(json.dumps(events, ensure_ascii=False), encoding="utf-8")
+            (Path(td) / "meta.json").write_text(
+                json.dumps({"generated_at": "2026-12-29T20:43:20+09:00"}), encoding="utf-8")
+            store = tm.DataStore(td, source="local")
+            orig = tm._now_kst
+            try:
+                tm._now_kst = lambda: datetime(2026, 12, 30, 0, 5, tzinfo=tm.KST)
+                p0 = tm.tool_get_closing_soon(store, {"days": 0})
+                self.assertEqual([i["id"] for i in p0["items"]], ["b"])
+                self.assertEqual(p0["items"][0]["d_day"], 0)
+                p3 = tm.tool_get_closing_soon(store, {"days": 3})
+                self.assertEqual([i["id"] for i in p3["items"]], ["b", "c"])
+                self.assertEqual([i["d_day"] for i in p3["items"]], [0, 3])
+                ps = tm.tool_search_events(store, {"max_days_left": 3, "limit": 50})
+                self.assertEqual([i["id"] for i in ps["items"]], ["b", "c"])
+                self.assertEqual(ps["total_matched"], 2)
+                # 23:59 KST 에는 'b'(12-30)가 D-1 이라 days=0 에 없고 'a'(12-29)가 D-0
+                tm._now_kst = lambda: datetime(2026, 12, 29, 23, 59, tzinfo=tm.KST)
+                before = tm.tool_get_closing_soon(store, {"days": 0})
+                self.assertEqual([i["id"] for i in before["items"]], ["a"])
+                self.assertEqual(before["items"][0]["d_day"], 0)
+            finally:
+                tm._now_kst = orig
 
 
 if __name__ == "__main__":
