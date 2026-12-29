@@ -770,7 +770,7 @@ def main():
     ap.add_argument("--sources", default="", help="쉼표로 소스 id 제한")
     ap.add_argument("--repair-db", action="store_true", help="DB 1회성 정리(mojibake 삭제·winners0·금지문자·ngram 재구축·notes 재시드)")
     ap.add_argument("--youtube-channels", default=str(YOUTUBE_CHANNELS_DEFAULT), help="유튜브 채널 와치리스트 JSON 경로")
-    ap.add_argument("--yt-delay", type=float, default=1.0, help="유튜브 요청 간 최소 간격(초)")
+    ap.add_argument("--yt-delay", type=float, default=0.6, help="유튜브 요청 간 최소 간격(초)")
     ap.add_argument("--yt-max-requests", type=int, default=400, help="유튜브 1회 실행 요청 상한(기본 400 = 검색 25 + 채널 190×2)")
     ap.add_argument("--yt-posts-all", action="store_true", help="채널 게시물(/posts)을 격일 대신 매 실행 전 채널 확인")
     ap.add_argument("--yt-max-channels", type=int, default=220, help="와치리스트 자동 누적 상한")

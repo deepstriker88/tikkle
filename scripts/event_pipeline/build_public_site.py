@@ -1085,7 +1085,7 @@ footer a:hover{color:var(--accent);text-decoration:underline}
 # ──────────────────────────────────────────────────────────────
 def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT,
           deny_path: Path | str = DENYLIST_PATH, base_url: str = DEFAULT_BASE_URL,
-          rss_limit: int = 100) -> dict:
+          rss_limit: int = 100, min_events: int = 200) -> dict:
     source = Path(source)
     out_dir = Path(out_dir)
     deny_path = Path(deny_path)
@@ -1152,7 +1152,7 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
     }
 
     # 가드: 빈/급감 산출물로 사이트를 덮어쓰지 않는다(최소 200건 + 직전 total의 50% 이상).
-    MIN_PUBLIC_BUILD = 200
+    MIN_PUBLIC_BUILD = int(min_events)
     prev_total = 0
     _mp = out_dir / "data" / "meta.json"
     if _mp.exists():
