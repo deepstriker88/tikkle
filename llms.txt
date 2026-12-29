@@ -2,15 +2,15 @@
 > 무료 공개 데이터 (AI·사람 공용). 공식 원문 링크와 사실 메타데이터만 수록합니다.
 
 ## 데이터 경로 (이 파일 기준 상대 경로 · 각 JSON은 이벤트 객체 배열)
-- 전체: data/events.json (1,309건) · 매체별: data/instagram.json (661) · data/youtube.json (174) · data/blog.json (60) · data/survey.json (414)
-- 마감 임박(D-0~D-3): data/closing_soon.json (862건) · 메타: data/meta.json · RSS 2.0: rss.xml · 웹: index.html
+- 전체: data/events.json (1,409건) · 매체별: data/instagram.json (709) · data/youtube.json (187) · data/blog.json (67) · data/survey.json (446)
+- 마감 임박(D-0~D-3): data/closing_soon.json (900건) · 메타: data/meta.json · RSS 2.0: rss.xml · 웹: index.html
 
 ## 스키마 (마감일 오름차순, 마감일 미표기 항목은 맨 뒤)
 - id, platform(instagram|youtube|blog|survey), agency, title, prize, winner_count, deadline(YYYY-MM-DD|null), d_day(int|null, 0=당일 마감)
 - announcement_date, announcement_channel, method_summary, is_over_50k(bool|null), requires_login, requires_tag, requires_story, requires_fee, region_limit, official_url, updated_at
 
 ## 갱신 주기
-- 매일 03:00 KST (UTC 18:00) 자동 갱신 · d_day는 갱신일 기준 · generated_at=2026-12-29T06:50:14+09:00
+- 매일 03:00 KST (UTC 18:00) 자동 갱신 · d_day는 갱신일 기준 · generated_at=2026-12-29T10:26:41+09:00
 
 ## 법적 안내
 - 공식 원문 링크(official_url)와 사실 메타데이터만 수록하며 본문·이미지 재배포는 하지 않습니다. 응모 조건·기간은 official_url 원문에서 확인하세요.
