@@ -1,24 +1,24 @@
 {
   "name": "tikkle",
   "tagline": "한국 공식 경품·이벤트 실시간 모음 피드",
-  "generated_at": "2026-12-29T20:43:20+09:00",
-  "total": 1901,
+  "generated_at": "2026-12-30T08:05:48+09:00",
+  "total": 1816,
   "platforms": {
-    "instagram": 740,
-    "youtube": 595,
-    "blog": 69,
-    "survey": 497
+    "instagram": 667,
+    "youtube": 586,
+    "blog": 72,
+    "survey": 491
   },
-  "d0": 195,
-  "d1": 190,
-  "d2": 519,
-  "d3": 25,
-  "closing_soon": 929,
-  "deadline_unknown": 426,
-  "over_50k": 79,
-  "under_50k_est": 955,
-  "requires_login": 216,
-  "no_login_est": 1685,
+  "d0": 197,
+  "d1": 541,
+  "d2": 26,
+  "d3": 42,
+  "closing_soon": 806,
+  "deadline_unknown": 428,
+  "over_50k": 75,
+  "under_50k_est": 903,
+  "requires_login": 209,
+  "no_login_est": 1607,
   "update_schedule": "매일 03:00 KST (UTC 18:00)",
   "base_url": "https://deepstriker88.github.io/tikkle/",
   "support_url": "https://buymeacoffee.com/eztoolgo",
@@ -36,5 +36,5 @@
     "radar": "data/radar.json",
     "radar_rss": "rss_radar.xml"
   },
-  "radar_count": 213
+  "radar_count": 420
 }
