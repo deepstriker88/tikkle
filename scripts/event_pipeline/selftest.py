@@ -661,6 +661,60 @@ def test_codex_pr1_review_6_regressions():
     print("ok codex#6 youtube flags preserved")
 
 
+def test_codex_p2_review_4_regressions():
+    """PR #2 Codex P2 3건 회귀 테스트 — 이행기간 오인·범위 연도 상속·당첨자 발표 안내 오통과."""
+    import parsers
+    today = datetime.date(2026, 12, 29)
+
+    # ── #1 [P2] 명시 마감일은 배송·발송·지급·이행 기간보다 우선한다
+    assert parsers.yt_extract_deadline("마감: 12/31 상품 발송: 1/5 - 1/10", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("마감: 12/31 상품 발송: 1/5 ~ 1/10", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("배송 기간: 1/5 ~ 1/10 (이벤트 마감 12/31)", today) == "2026-12-31"
+    # 이행 기간만 있고 마감·참여기간이 없으면 마감일로 잡지 않는다
+    assert parsers.yt_extract_deadline("배송 기간: 1/5 ~ 1/10", today) == ""
+    assert parsers.yt_extract_deadline("상품 발송: 1/5 - 1/10", today) == ""
+    assert parsers.yt_extract_deadline("1/5 - 1/10 상품 발송", today) == ""
+    assert parsers.yt_extract_deadline("경품 지급: 1/5 ~ 1/10", today) == ""
+    assert parsers.yt_extract_deadline("이행 기간: 1/5 ~ 1/10", today) == ""
+    assert parsers.yt_extract_deadline("상품은 1/5 ~ 1/10 발송 예정입니다", today) == ""
+    # 참여기간 문맥이 있으면 이행 문구가 곁들여도 종료일로 유지한다
+    assert parsers.yt_extract_deadline("이벤트 기간: 1/5 ~ 1/10 (상품 발송 및 당첨자 발표: 1/15)", today) == "2027-01-10"
+    assert parsers.yt_extract_deadline("당첨자 발표: 1/5 / 이벤트 기간: 12/20 ~ 12/31", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("12/20 ~ 12/31 (당첨자 발표: 1/5)", today) == "2026-12-31"
+    print("ok codex-p2#1 deadline over fulfillment range")
+
+    # ── #2 [P2] 시작 연도가 명시된 범위의 연도 생략 끝날짜는 시작 연도를 상속(+1년 롤오버 포함)
+    d_jan = datetime.date(2027, 1, 2)
+    assert parsers.yt_extract_deadline("이벤트 기간: 2026.12.20 ~ 12.31", d_jan) == "2026-12-31"
+    assert parsers.yt_extract_deadline("응모기간 2026.12.20 ~ 12.31", d_jan) == "2026-12-31"
+    assert parsers.yt_extract_deadline("2026-12-20 ~ 12.31 댓글 이벤트", d_jan) == "2026-12-31"
+    assert parsers.yt_extract_deadline("이벤트 기간: 2026.12.20 ~ 1.5", d_jan) == "2027-01-05"
+    assert parsers.yt_extract_deadline("이벤트 기간: 2026-12-20 ~ 2027-01-05", d_jan) == "2027-01-05"
+    print("ok codex-p2#2 range end year inheritance")
+
+    # ── #3 [P2] '당첨자 발표 안내'는 미래 발표 근거가 없으면 종료 글로 제외한다
+    done_title = "구독자 이벤트 당첨자 발표 안내 (고정 댓글 확인)"
+    assert cm.YT_WINNER_RE.search(done_title), done_title
+    assert cm.youtube_event_reason(done_title) == "yt_offtopic", cm.youtube_event_reason(done_title)
+    for done in ("당첨자 발표 안내", "당첨자 발표 알림", "당첨자 발표 공지",
+                 "구독자 이벤트 당첨자 발표 (고정 댓글 확인)"):
+        assert cm.youtube_event_reason(done) == "yt_offtopic", done
+    # 미래 발표 예정 근거(발표: 1/2 · 발표 예정 · 발표일)는 기존대로 응모 안내로 통과
+    for active in ("당첨자 발표: 1/2", "당첨자 발표 예정", "당첨자 발표일: 1/2",
+                   "당첨자 발표 다음 주", "당첨자 발표 안내: 1/2"):
+        assert not cm.YT_WINNER_RE.search(active), active
+    # RSS 종료 글(제목 + 본문 모두)은 수집되지 않는다
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>테스트채널</title>
+ <entry><id>yt:video:GGGGGGGGGGG</id><yt:videoId>GGGGGGGGGGG</yt:videoId>
+  <title>구독자 이벤트 당첨자 발표 안내 (고정 댓글 확인)</title><published>2026-12-28T06:00:00+00:00</published>
+  <media:group><media:description>당첨자는 고정 댓글 확인</media:description></media:group></entry>
+</feed>"""
+    assert parsers.parse_youtube_rss(rss, today, "테스트채널") == []
+    print("ok codex-p2#3 winner announcement notice filtered")
+
+
 def main():
     test_url_key()
     test_flags_and_prize()
@@ -676,6 +730,7 @@ def main():
     test_code_separation()
     test_sources_registry()
     test_codex_pr1_review_6_regressions()
+    test_codex_p2_review_4_regressions()
     print("ALL SELFTESTS PASSED")
 
 

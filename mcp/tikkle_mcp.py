@@ -31,8 +31,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 SERVER_NAME = "tikkle-mcp"
 SERVER_VERSION = "1.0.0"
@@ -63,6 +65,7 @@ MAX_PRIZE_HINT = 1_000_000_000
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
+KST = ZoneInfo("Asia/Seoul")
 
 # JSON-RPC 2.0 에러 코드
 PARSE_ERROR = -32700
@@ -314,9 +317,54 @@ def _envelope(store: DataStore, origin: str, items: list, total_matched: int, li
     return out
 
 
-def _in_days(event: dict, max_days: int) -> bool:
+def _now_kst() -> datetime:
+    """현재 시각(KST). 테스트에서는 이 함수를 바꿔 날짜 경계를 고정한다."""
+    return datetime.now(KST)
+
+
+def _kst_date(now: datetime | None = None) -> date:
+    """now 의 KST 날짜(naive 값은 KST 로 간주)."""
+    now = now or _now_kst()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    return now.astimezone(KST).date()
+
+
+def _remaining_days(event: dict, now: datetime | None = None) -> int | None:
+    """마감까지 남은 일수 — deadline 과 현재 KST 날짜의 차이로 직접 계산한다.
+
+    스냅샷의 d_day 는 생성 시각 기준이라 날짜가 바뀌면 하루 밀린다. deadline 이 없거나
+    해석할 수 없을 때만 스냅샷 d_day 로 폴백한다.
+    """
+    today = _kst_date(now)
+    deadline = event.get("deadline")
+    if isinstance(deadline, str) and deadline.strip():
+        try:
+            return (date.fromisoformat(deadline.strip()[:10]) - today).days
+        except ValueError:
+            pass
     d_day = event.get("d_day")
-    return isinstance(d_day, int) and not isinstance(d_day, bool) and 0 <= d_day <= max_days
+    if isinstance(d_day, int) and not isinstance(d_day, bool):
+        return d_day
+    return None
+
+
+def _in_days(event: dict, max_days: int, now: datetime | None = None) -> bool:
+    d_day = _remaining_days(event, now)
+    return d_day is not None and 0 <= d_day <= max_days
+
+
+def _with_current_d_day(event: dict, now: datetime | None = None) -> dict:
+    """응답 항목의 d_day 를 현재 KST 날짜 기준 값으로 맞춘다(스키마 하한 -1)."""
+    d_day = _remaining_days(event, now)
+    if d_day is None:
+        return event
+    d_day = max(d_day, -1)
+    if d_day == event.get("d_day"):
+        return event
+    item = dict(event)
+    item["d_day"] = d_day
+    return item
 
 
 def tool_search_events(store: DataStore, args: dict) -> dict:
@@ -328,6 +376,7 @@ def tool_search_events(store: DataStore, args: dict) -> dict:
         max_days_left = -1
     free_only = _arg_bool(args, "free_only", False)
     limit = _arg_int(args, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
+    now = _now_kst()
 
     events, origin = store.get("events")
     if not isinstance(events, list):
@@ -339,7 +388,7 @@ def tool_search_events(store: DataStore, args: dict) -> dict:
             continue
         if channel != "all" and event.get("platform") != channel:
             continue
-        if max_days_left >= 0 and not _in_days(event, max_days_left):
+        if max_days_left >= 0 and not _in_days(event, max_days_left, now):
             continue
         if free_only and event.get("requires_fee") is not False:
             continue
@@ -349,7 +398,7 @@ def tool_search_events(store: DataStore, args: dict) -> dict:
             ).casefold()
             if not all(tok in haystack for tok in tokens):
                 continue
-        matched.append(event)
+        matched.append(_with_current_d_day(event, now))
 
     return _envelope(store, origin, matched[:limit], len(matched), limit)
 
@@ -359,14 +408,15 @@ def tool_get_closing_soon(store: DataStore, args: dict) -> dict:
     days = _arg_int(args, "days", 3, 0, 30)
     channel = _arg_channel(args)
     limit = _arg_int(args, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
+    now = _now_kst()
 
     events, origin = store.get("events")
     if not isinstance(events, list):
         raise DataUnavailableError("events.json 형식이 배열이 아닙니다")
 
     matched = [
-        e for e in events
-        if isinstance(e, dict) and _in_days(e, days) and (channel == "all" or e.get("platform") == channel)
+        _with_current_d_day(e, now) for e in events
+        if isinstance(e, dict) and _in_days(e, days, now) and (channel == "all" or e.get("platform") == channel)
     ]
     return _envelope(store, origin, matched[:limit], len(matched), limit, days=days, channel=channel)
 
