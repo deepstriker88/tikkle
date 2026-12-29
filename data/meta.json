@@ -1,24 +1,24 @@
 {
   "name": "tikkle",
   "tagline": "한국 공식 경품·이벤트 실시간 모음 피드",
-  "generated_at": "2026-12-29T10:26:41+09:00",
-  "total": 1409,
+  "generated_at": "2026-12-29T20:43:20+09:00",
+  "total": 1901,
   "platforms": {
-    "instagram": 709,
-    "youtube": 187,
-    "blog": 67,
-    "survey": 446
+    "instagram": 740,
+    "youtube": 595,
+    "blog": 69,
+    "survey": 497
   },
-  "d0": 191,
-  "d1": 183,
-  "d2": 502,
-  "d3": 24,
-  "closing_soon": 900,
-  "deadline_unknown": 44,
-  "over_50k": 63,
-  "under_50k_est": 875,
-  "requires_login": 169,
-  "no_login_est": 1240,
+  "d0": 195,
+  "d1": 190,
+  "d2": 519,
+  "d3": 25,
+  "closing_soon": 929,
+  "deadline_unknown": 426,
+  "over_50k": 79,
+  "under_50k_est": 955,
+  "requires_login": 216,
+  "no_login_est": 1685,
   "update_schedule": "매일 03:00 KST (UTC 18:00)",
   "base_url": "https://deepstriker88.github.io/tikkle/",
   "support_url": "https://buymeacoffee.com/eztoolgo",
@@ -32,6 +32,9 @@
     "blog": "data/blog.json",
     "survey": "data/survey.json",
     "closing_soon": "data/closing_soon.json",
-    "meta": "data/meta.json"
-  }
+    "meta": "data/meta.json",
+    "radar": "data/radar.json",
+    "radar_rss": "rss_radar.xml"
+  },
+  "radar_count": 213
 }

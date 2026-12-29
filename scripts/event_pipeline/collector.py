@@ -5,9 +5,11 @@
 * HTTP만 사용(브라우저 0회 · LLM 토큰 0) · robots.txt 준수 · 요청 간 2초 간격 · 소스 순차 처리.
 * 영구 SQLite DB(seen_events.db)에 정규화 URL(fp_url) + (agency, title_ngram)(fp_title) 2중 핑거프린트 저장.
 * 개인정보·개인 전용 규정은 이 스크립트/DB/public_events.json 에 넣지 않는다.
+  (명의·제외 기관 같은 개인 규정은 별도 비공개 규칙을 전용 병합 단계에서만 적용)
 
 실행:
   python3 scripts/event_pipeline/collector.py            # 수집 + public_events.json 갱신
+  python3 scripts/event_pipeline/collector.py --seed-only
   python3 scripts/event_pipeline/collector.py --dry-run
 """
 from __future__ import annotations
@@ -22,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+import urllib.parse
 from urllib.parse import urlparse
 
 import requests
@@ -37,6 +40,7 @@ WORKSPACE = HERE.parents[1]
 DEFAULT_DB = HERE / "seen_events.db"
 REPORTS_DIR = WORKSPACE / "reports"
 DIST_DIR = HERE / "dist"
+YOUTUBE_CHANNELS_DEFAULT = HERE / "youtube_channels.json"
 
 UA = "tikkle-collector/1.0 (+https://github.com/deepstriker88/tikkle/issues)"
 HEADERS = {
@@ -44,6 +48,7 @@ HEADERS = {
     "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.4",
     "Accept": "*/*",
 }
+
 
 PLATFORM_DEFAULT_ANNOUNCE = {
     "instagram": "해당 인스타 게시물·DM/댓글",
@@ -80,6 +85,10 @@ CREATE TABLE IF NOT EXISTS ref_ngrams (ngram_hash TEXT, line_id TEXT, src TEXT);
 CREATE INDEX IF NOT EXISTS idx_ref_ngram ON ref_ngrams(ngram_hash);
 CREATE TABLE IF NOT EXISTS robots (host TEXT PRIMARY KEY, robots_url TEXT, status INTEGER, body TEXT, fetched_at TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS event_stats (
+  stat_key TEXT PRIMARY KEY, url_key TEXT, title_norm TEXT, comments INTEGER, winners INTEGER,
+  odds REAL, source TEXT, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT, date TEXT,
   sources_ok INTEGER, sources_fail INTEGER, fetched INTEGER, new_count INTEGER, dup_count INTEGER,
@@ -126,54 +135,9 @@ def uid_of(fp_url: str | None, fp_title: str) -> str:
     return "evt_" + hashlib.sha1(((fp_url or "") + "|" + fp_title).encode("utf-8")).hexdigest()[:12]
 
 
-def repair_db(conn) -> dict:
-    """DB 1회성 정리(멱등) — 실행 후 수집을 다시 돌리면 삭제된 깨진 행은 정상 재파싱된다.
-
-    * 인코딩 깨짐(mojibake) 행 삭제 → 다음 수집에서 정상 재파싱
-    * winners '0' → NULL, winner_count 0 → NULL
-    * method / announcement_channel 의 공개 금지 문자열(개인 이력·이름·핸들) 제거
-    * event_ngrams 전체 재구축(새 make_ngrams)
-    """
-    deny = cm.load_deny()
-    stats = {"mojibake_deleted": 0, "winners0_fixed": 0, "scrubbed": 0, "ngrams_rebuilt": 0}
-    bad_ids = []
-    for r in conn.execute("SELECT id, title, agency, prize FROM events").fetchall():
-        if any(cm.looks_mojibake(r[k]) for k in ("title", "agency", "prize")):
-            bad_ids.append(r["id"])
-    for eid in bad_ids:
-        conn.execute("DELETE FROM event_ngrams WHERE event_id=?", (eid,))
-        conn.execute("DELETE FROM events WHERE id=?", (eid,))
-    stats["mojibake_deleted"] = len(bad_ids)
-    cur = conn.execute("UPDATE events SET winners=NULL WHERE winners='0'")
-    stats["winners0_fixed"] += cur.rowcount
-    cur = conn.execute("UPDATE events SET winner_count=NULL WHERE winner_count=0")
-    stats["winners0_fixed"] += cur.rowcount
-    for r in conn.execute("SELECT id, method, announce_channel FROM events").fetchall():
-        changes = {}
-        for k in ("method", "announce_channel"):
-            v = r[k] or ""
-            if v and deny.text_violations(v):
-                nv = deny.strip_from(cm.sanitize_text(v), include_org=True)
-                if nv != v:
-                    changes[k] = nv
-        if changes:
-            sets = ", ".join(f"{k}=?" for k in changes)
-            conn.execute(f"UPDATE events SET {sets} WHERE id=?", (*changes.values(), r["id"]))
-            stats["scrubbed"] += 1
-    conn.commit()
-    conn.execute("DELETE FROM event_ngrams")
-    n = 0
-    for r in conn.execute("SELECT id, title_core FROM events").fetchall():
-        hs = cm.ngram_hash(r["title_core"] or "")
-        if hs:
-            conn.executemany("INSERT OR IGNORE INTO event_ngrams(event_id, ngram_hash) VALUES(?,?)",
-                             [(r["id"], h) for h in hs])
-            n += len(hs)
-    stats["ngrams_rebuilt"] = n
-    conn.commit()
-    return stats
-
-
+# ──────────────────────────────────────────────────────────────
+# 초기 시드 (공개 전용 수집기 — 별도 시드 없음, 수집 소스에서 채움)
+# ──────────────────────────────────────────────────────────────
 def ensure_seeded(conn, today: datetime.date) -> None:
     """공개 전용 수집기: 별도 시드 없음(수집 소스에서 채움). 호환용 seeded 플래그만 기록."""
     if get_meta(conn, "seeded") == "1":
@@ -291,7 +255,7 @@ def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
             method = (method + " | " if method else "") + st
     if not method:
         method = cm.clean(f"{cand.get('channel') or ''}".strip())
-    deadline = cm.parse_date(cand.get("deadline"), today)
+    deadline = cm.sanitize_deadline(cm.parse_date(cand.get("deadline"), today), today)
     announce = cm.parse_date(cand.get("announce"), today)
     media = cm.classify_media(cand, url)
     platform = cm.PUBLIC_PLATFORMS.get(media, "survey")
@@ -299,6 +263,8 @@ def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
     flags = sorted(set(cm.detect_flags(text_all)) | set(f for f in (cand.get("extra_flags") or []) if f))
     region_limit = cm.region_limit_of(text_all) if "region" in flags else None
     noise = cm.noise_reason(org, title, prize, deadline, method, url, flags)
+    if noise is None and cm.past_year_reason(title, today):
+        noise = "past_year"  # 과거 연도 게시물 자동 차단(예: 2025년 이전)
     org = cm.clean_agency(org, title)
     ptype = cm.prize_type_of(f"{prize} {winners}")
     if not prize and not winners:
@@ -308,8 +274,7 @@ def build_record(cand: dict, src: dict, today: datetime.date) -> dict:
     if wc is None:
         m = re.search(r"\d+", winners or "")
         wc = int(m.group(0)) if m else None
-    if wc == 0:
-        wc = None
+    wc = cm.sanitize_winner_count(wc)
     if not winners and wc is None:
         pass
     org_norm = cm.norm_org(org)
@@ -370,7 +335,7 @@ def find_duplicate(conn, rec: dict, ngram_hashes: list[str]) -> tuple[bool, str,
             if cm.title_same_event(rec["title"], rec["agency"], ev["title"], ev["agency"],
                                    rec["title_core"], ev["title_core"]):
                 return True, f"title:similar({row['c']})", ev["id"]
-        # (4) ref_ngrams 라인 n-그램 보조 매칭 (10-gram 전용 · 같은 라인에서 2개 이상 일치)
+        # (4) notes/winner-check-index 라인 n-그램 (10-gram 전용 · 같은 라인에서 2개 이상 일치)
         if len(rec["title_core"]) >= 12:
             long_hashes = cm.ngram_hash_long(rec["title_core"])
             if long_hashes:
@@ -414,6 +379,199 @@ def touch_existing(conn, eid: int, today_iso: str):
 # ──────────────────────────────────────────────────────────────
 # 메인 수집 실행
 # ──────────────────────────────────────────────────────────────
+
+# ──────────────────────────────────────────────────────────────
+# 유튜브 소규모 채널 수집 (2026-12-29)
+#   youtube_search   : 키워드 검색 결과 HTML(ytInitialData) → 이벤트 필터 통과 영상 + 채널 자동 누적
+#   youtube_channels : 와치리스트(youtube_channels.json) 각 채널의 RSS(최신 업로드 제목) + 게시물(/posts) HTML
+#   * 요청은 args.yt_delay 간격으로 순차 전송, 1회 실행 합계 args.yt_max_requests 상한.
+#   * 실패한 채널은 조용히 건너뛰고(다음 실행 재시도) 나머지 채널은 계속 진행한다.
+# ──────────────────────────────────────────────────────────────
+class YTBudgetExceeded(Exception):
+    pass
+
+
+def load_youtube_channels(path: Path) -> dict:
+    doc = {}
+    if path.exists():
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            doc = {}
+    if not isinstance(doc, dict):
+        doc = {}
+    doc.setdefault("channels", [])
+    doc.setdefault("version", 1)
+    doc.setdefault("_comment", "티끌모아 유튜브 와치리스트. channels 배열에 한 줄(handle 또는 channel_id)만 추가하면 다음 실행부터 매일 수집됩니다.")
+    ids = {str(ch.get("channel_id")) for ch in doc["channels"] if isinstance(ch, dict) and ch.get("channel_id")}
+    return {"doc": doc, "ids": ids, "dirty": False}
+
+
+def save_youtube_channels(path: Path, watch: dict) -> None:
+    doc = watch["doc"]
+    doc["updated_at"] = cm.now_kst().isoformat(timespec="seconds")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+    watch["dirty"] = False
+
+
+def add_watch_channel(watch: dict, ch: dict, today_iso: str, via: str, max_channels: int) -> bool:
+    """검색 결과(이벤트 제목 통과 영상)에서 나온 채널을 와치리스트에 자동 누적."""
+    cid = str((ch or {}).get("channel_id") or "")
+    if not cid.startswith("UC"):
+        return False
+    doc = watch["doc"]
+    if cid in watch["ids"] or len(doc["channels"]) >= max_channels:
+        return False
+    entry = {"channel_id": cid, "handle": cm.clean(ch.get("handle") or ""), "name": cm.clean(ch.get("name") or ""),
+             "group": "자동수집", "auto": True, "added": today_iso, "via": via[:80]}
+    doc["channels"].append(entry)
+    watch["ids"].add(cid)
+    watch["dirty"] = True
+    return True
+
+
+def _yt_get(session, url: str, params: dict, args, last_req: list[float], budget: dict):
+    if budget["requests"] >= budget["max"]:
+        raise YTBudgetExceeded()
+    wait = args.yt_delay - (time.time() - last_req[0])
+    if wait > 0:
+        time.sleep(wait)
+    r = session.get(url, params=params, timeout=args.timeout)
+    last_req[0] = time.time()
+    budget["requests"] += 1
+    return r
+
+
+# 와치리스트 자동 누적은 주제(공구·IT·데스크테리어·키보드·가전) 검색어에서만 — 일반 키워드(구독자 이벤트 등)는
+# 무관한 채널이 섞여 들어오므로 자동 등록하지 않는다.
+WATCHLIST_QUERY_HINTS = ("공구", "키보드", "데스크", "IT ", "아이티", "가전", "모니터", "커스텀", "기기")
+
+
+def collect_youtube_search(session, src, today, args, last_req, budget, watch):
+    queries = (src.get("parser_kw") or {}).get("queries") or []
+    cands, per_query, added = [], [], []
+    q_ok = 0
+    start = budget["requests"]
+    for q in queries:
+        try:
+            r = _yt_get(session, "https://www.youtube.com/results",
+                        {"search_query": q, "sp": "EgIQAQ%3D%3D", "hl": "ko", "gl": "KR"}, args, last_req, budget)
+        except YTBudgetExceeded:
+            break
+        except Exception as e:
+            per_query.append({"q": q, "error": type(e).__name__})
+            continue
+        if r.status_code != 200:
+            per_query.append({"q": q, "status": r.status_code})
+            continue
+        q_ok += 1
+        entries = parsers._yt_search_entries(decode_body(r), today, q)
+        allow_add = any(k in q for k in WATCHLIST_QUERY_HINTS)
+        for cand, ch in entries:
+            cands.append(cand)
+            if watch is not None and allow_add and not args.yt_no_auto_add and not args.dry_run:
+                if add_watch_channel(watch, ch, today.isoformat(), f"youtube_search:{q}", args.yt_max_channels):
+                    added.append(ch.get("handle") or ch.get("name") or ch.get("channel_id"))
+        per_query.append({"q": q, "n": len(entries)})
+    if watch is not None and watch.get("dirty") and not args.dry_run:
+        save_youtube_channels(Path(args.youtube_channels), watch)
+    stats = {"requests": budget["requests"] - start, "queries_total": len(queries), "queries_ok": q_ok,
+             "added_channels": added, "per_query": per_query}
+    return cands, stats
+
+
+def collect_youtube_channels(session, src, today, args, last_req, budget, watch):
+    doc = watch["doc"]
+    channels = list(doc.get("channels") or [])
+    cands = []
+    ok = fail = rss_ok = posts_ok = resolved = 0
+    start = budget["requests"]
+    day = today.toordinal()
+    posts_all = getattr(args, "yt_posts_all", False)
+    for idx, ch in enumerate(channels):
+        if budget["requests"] >= budget["max"]:
+            break
+        if not isinstance(ch, dict):
+            continue
+        cid = str(ch.get("channel_id") or "").strip()
+        handle = str(ch.get("handle") or "").strip()
+        name = cm.clean(ch.get("name") or "")
+        try:
+            if not cid:
+                # 핸들만 적어 둔 수동 등록 채널: 채널 페이지 HTML 1회로 channel_id 확인 후 JSON에 저장
+                if not handle:
+                    fail += 1
+                    continue
+                url = "https://www.youtube.com/" + urllib.parse.quote(handle) if handle.startswith("@") else handle
+                r = _yt_get(session, url, {"hl": "ko", "gl": "KR"}, args, last_req, budget)
+                if r.status_code != 200:
+                    fail += 1
+                    continue
+                meta = parsers.youtube_channel_meta(decode_body(r))
+                if not meta.get("channel_id"):
+                    fail += 1
+                    continue
+                cid = meta["channel_id"]
+                ch["channel_id"] = cid
+                if meta.get("name") and not name:
+                    name = meta["name"]
+                    ch["name"] = name
+                if meta.get("handle") and not handle:
+                    ch["handle"] = meta["handle"]
+                watch["ids"].add(cid)
+                watch["dirty"] = True
+                resolved += 1
+            cname = name or handle or cid
+            r = _yt_get(session, "https://www.youtube.com/feeds/videos.xml", {"channel_id": cid}, args, last_req, budget)
+            if r.status_code == 200:
+                rss_ok += 1
+                cands.extend(parsers.parse_youtube_rss(decode_body(r), today, cname, cid))
+            # 게시물(/posts)은 요청 예산을 아끼려고 채널을 반으로 나눠 격일로 확인(홀/짝 day·index)
+            want_posts = posts_all or ((idx + day) % 2 == 0)
+            if want_posts:
+                r2 = _yt_get(session, f"https://www.youtube.com/channel/{cid}/posts", {"hl": "ko", "gl": "KR"},
+                             args, last_req, budget)
+                if r2.status_code == 200:
+                    posts_ok += 1
+                    cands.extend(parsers.parse_youtube_posts(decode_body(r2), today, cname, cid))
+            ok += 1
+        except YTBudgetExceeded:
+            break
+        except Exception:
+            fail += 1
+            continue
+    if watch.get("dirty") and not args.dry_run:
+        save_youtube_channels(Path(args.youtube_channels), watch)
+    stats = {"requests": budget["requests"] - start, "channels_total": len(channels), "channels_ok": ok,
+             "channels_fail": fail, "rss_ok": rss_ok, "posts_ok": posts_ok, "resolved_handles": resolved,
+             "yt_requests_total": budget["requests"], "yt_requests_max": budget["max"]}
+    return cands, stats
+
+
+
+def upsert_event_stats(conn, rec: dict, cand: dict, today_iso: str) -> None:
+    """관측 경쟁률(공개 댓글 수 ÷ 당첨 인원) — HTTP로 실제 확인된 값만 저장(추정하지 않음)."""
+    odds = cand.get("obs_odds")
+    comments = cand.get("obs_comments")
+    winners = cand.get("obs_winners") or rec.get("winner_count")
+    if not odds and not (comments and winners):
+        return
+    try:
+        odds = float(odds) if odds else (float(comments) / float(winners) if winners else None)
+    except Exception:
+        odds = None
+    key = rec.get("fp_url") or ("t:" + (rec.get("title_norm") or ""))
+    now = cm.now_kst().isoformat(timespec="seconds")
+    conn.execute("""INSERT INTO event_stats(stat_key, url_key, title_norm, comments, winners, odds, source, updated_at)
+                    VALUES(?,?,?,?,?,?,?,?)
+                    ON CONFLICT(stat_key) DO UPDATE SET comments=excluded.comments, winners=excluded.winners,
+                    odds=excluded.odds, source=excluded.source, updated_at=excluded.updated_at""",
+                 (key, rec.get("fp_url"), rec.get("title_norm"), comments, winners, odds,
+                  cand.get("obs_source") or "한푼줍줍 집계", now))
+
+
 def run_collect(args) -> dict:
     today = datetime.date.fromisoformat(args.date) if args.date else cm.today_kst()
     today_iso = today.isoformat()
@@ -430,6 +588,9 @@ def run_collect(args) -> dict:
     session = requests.Session()
     session.headers.update(HEADERS)
     last_req = [0.0]
+    yt_budget = {"requests": 0, "max": int(getattr(args, "yt_max_requests", 400))}
+    has_yt = any(s.get("kind") in ("youtube_search", "youtube_channels") for s in src_list)
+    watch = load_youtube_channels(Path(getattr(args, "youtube_channels", str(YOUTUBE_CHANNELS_DEFAULT)))) if has_yt else None
     total_fetched = 0
     total_new = 0
     total_dup = 0
@@ -437,70 +598,134 @@ def run_collect(args) -> dict:
     src_stats = []
     new_records = []
 
-    for src in src_list:
-        st = {"id": src["id"], "name": src["name"], "ok": False, "status": None, "items": 0,
-              "new": 0, "dup": 0, "noise": 0, "error": "", "robots": ""}
-        try:
-            allowed, rnote = robots_allowed(conn, src["url"], session, args.timeout, args.delay, last_req)
-            st["robots"] = rnote
-            if not allowed:
-                st["error"] = "robots_disallow"
-                src_stats.append(st)
-                print(f"[skip] {src['id']}: {rnote}", flush=True)
-                continue
-            r = polite_get(session, src["url"], args.timeout, args.delay, last_req)
-            st["status"] = r.status_code
-            if r.status_code != 200:
-                st["error"] = f"http_{r.status_code}"
-                src_stats.append(st)
-                print(f"[fail] {src['id']}: HTTP {r.status_code}", flush=True)
-                continue
-            r.encoding = r.encoding or "utf-8"
-            text = decode_body(r)
-            parser_fn = getattr(parsers, src["parser"])
-            kwargs = dict(src.get("parser_kw") or {})
-            cands = parser_fn(text, today, **kwargs)
-            st["ok"] = True
-            st["items"] = len(cands)
-            total_fetched += len(cands)
-            for cand in cands:
-                rec = build_record(cand, src, today)
-                if not rec["title"]:
-                    continue
-                dup, how, eid = find_duplicate(conn, rec, rec["ngram_hashes"])
-                if dup:
-                    st["dup"] += 1
-                    total_dup += 1
-                    if eid:
-                        if rec.get("noise_reason") and not args.dry_run:
-                            # 이미 적재된 같은 항목도 노이즈면 공개 차단(다른 정상 이벤트는 건드리지 않음)
-                            er = conn.execute(
-                                "SELECT agency,title,prize,deadline,method,url,flags FROM events WHERE id=?",
-                                (eid,)).fetchone()
-                            if er and cm.noise_reason(er["agency"], er["title"], er["prize"], er["deadline"],
-                                                      er["method"], er["url"], er["flags"]):
-                                conn.execute("UPDATE events SET public_ok=0 WHERE id=? AND public_ok=1", (eid,))
-                        touch_existing(conn, eid, today_iso)
-                elif rec.get("noise_reason"):
-                    # 노이즈는 신규 적재하지 않되 중복판정용으로 public_ok=0 으로만 기록(재수집 시 resurrect 방지)
-                    st["noise"] += 1
-                    total_noise += 1
-                    if not args.dry_run:
-                        store_new(conn, rec, today_iso, public_ok=0)
+    try:
+        for src in src_list:
+            st = {"id": src["id"], "name": src["name"], "ok": False, "status": None, "items": 0,
+                  "new": 0, "dup": 0, "noise": 0, "error": "", "robots": ""}
+            try:
+                if src.get("kind") in ("youtube_search", "youtube_channels"):
+                    # 유튜브 전용 경로: robots.txt(/results·/feeds/videos.xml Disallow) 예외를 source note 에 남기고
+                    # 자체 요청 상한(yt_budget) 안에서 저빈도로 호출한다.
+                    st["robots"] = src.get("robots_note", "")
+                    if src["kind"] == "youtube_search":
+                        cands, ystats = collect_youtube_search(session, src, today, args, last_req, yt_budget, watch)
+                    else:
+                        cands, ystats = collect_youtube_channels(session, src, today, args, last_req, yt_budget, watch)
+                    st.update(ystats)
+                    st["status"] = 200
+                    st["ok"] = st.get("requests", 0) > 0
+                    st["items"] = len(cands)
+                    total_fetched += len(cands)
+                    if not st["ok"]:
+                        st["error"] = "yt_no_requests"
                 else:
-                    st["new"] += 1
-                    total_new += 1
-                    if args.dry_run:
+                    allowed, rnote = robots_allowed(conn, src["url"], session, args.timeout, args.delay, last_req)
+                    st["robots"] = rnote
+                    if not allowed:
+                        st["error"] = "robots_disallow"
+                        src_stats.append(st)
+                        print(f"[skip] {src['id']}: {rnote}", flush=True)
                         continue
-                    eid2 = store_new(conn, rec, today_iso)
-                    new_records.append((eid2, rec))
-            if not args.dry_run:
-                conn.commit()
-            print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']} noise={st['noise']}", flush=True)
-        except Exception as e:
-            st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
-            print(f"[err] {src['id']}: {st['error']}", flush=True)
-        src_stats.append(st)
+                    r = polite_get(session, src["url"], args.timeout, args.delay, last_req)
+                    st["status"] = r.status_code
+                    if r.status_code != 200:
+                        st["error"] = f"http_{r.status_code}"
+                        src_stats.append(st)
+                        print(f"[fail] {src['id']}: HTTP {r.status_code}", flush=True)
+                        continue
+                    r.encoding = r.encoding or "utf-8"
+                    text = decode_body(r)
+                    parser_fn = getattr(parsers, src["parser"])
+                    kwargs = dict(src.get("parser_kw") or {})
+                    cands = parser_fn(text, today, **kwargs)
+                    st["ok"] = True
+                    st["items"] = len(cands)
+                    total_fetched += len(cands)
+                    # 상세 페이지 보강(원문 링크·마감일·경품): source.detail 이 있으면 상위 max건만 상세 HTML 1회씩 확인
+                    detail = src.get("detail")
+                    if detail and cands:
+                        d_ok = 0
+                        for cand in cands[: int(detail.get("max", 20))]:
+                            did = cand.get("detail_id")
+                            if not did:
+                                continue
+                            durl = detail["url_tmpl"].format(id=did)
+                            allowed_d, _rn = robots_allowed(conn, durl, session, args.timeout, args.delay, last_req)
+                            if not allowed_d:
+                                continue
+                            try:
+                                dr = polite_get(session, durl, args.timeout, args.delay, last_req)
+                            except Exception:
+                                continue
+                            if dr.status_code != 200:
+                                continue
+                            upd = getattr(parsers, detail["parser"])(decode_body(dr), today) or {}
+                            if upd.get("url") and cm.official_url_kind(upd["url"]) is not None:
+                                cand["url"] = upd["url"]
+                                cand["note"] = cm.clean((cand.get("note") or "") + " · 원문 링크 확인")
+                                d_ok += 1
+                            if upd.get("deadline"):
+                                cand["deadline"] = upd["deadline"]
+                            if upd.get("prize") and not cand.get("prize"):
+                                cand["prize"] = upd["prize"]
+                        st["detail_ok"] = d_ok
+                for cand in cands:
+                    rec = build_record(cand, src, today)
+                    if not rec["title"]:
+                        continue
+                    if cand.get("obs_odds") or cand.get("obs_comments"):
+                        if not args.dry_run:
+                            upsert_event_stats(conn, rec, cand, today_iso)
+                    dup, how, eid = find_duplicate(conn, rec, rec["ngram_hashes"])
+                    if dup:
+                        st["dup"] += 1
+                        total_dup += 1
+                        if eid:
+                            if rec.get("noise_reason") and not args.dry_run:
+                                # 이미 적재된 같은 항목도 노이즈면 공개 차단(다른 정상 이벤트는 건드리지 않음)
+                                er = conn.execute(
+                                    "SELECT agency,title,prize,deadline,method,url,flags FROM events WHERE id=?",
+                                    (eid,)).fetchone()
+                                if er and cm.noise_reason(er["agency"], er["title"], er["prize"], er["deadline"],
+                                                          er["method"], er["url"], cm.flags_set(er["flags"])):
+                                    conn.execute("UPDATE events SET public_ok=0 WHERE id=? AND public_ok=1", (eid,))
+                            touch_existing(conn, eid, today_iso)
+                    elif rec.get("noise_reason"):
+                        # 노이즈는 신규 적재하지 않되 중복판정용으로 public_ok=0 으로만 기록(재수집 시 resurrect 방지)
+                        st["noise"] += 1
+                        total_noise += 1
+                        if not args.dry_run:
+                            store_new(conn, rec, today_iso, public_ok=0)
+                    else:
+                        st["new"] += 1
+                        total_new += 1
+                        if args.dry_run:
+                            continue
+                        eid2 = store_new(conn, rec, today_iso)
+                        new_records.append((eid2, rec))
+                if not args.dry_run:
+                    conn.commit()
+                extra = ""
+                if src.get("kind") == "youtube_search":
+                    extra = f" q={st.get('queries_ok')}/{st.get('queries_total')} req={st.get('requests')} +ch={len(st.get('added_channels') or [])}"
+                elif src.get("kind") == "youtube_channels":
+                    extra = (f" ch={st.get('channels_ok')}/{st.get('channels_total')} fail={st.get('channels_fail')}"
+                             f" rss={st.get('rss_ok')} posts={st.get('posts_ok')} req={st.get('requests')}")
+                print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']} noise={st['noise']}{extra}", flush=True)
+            except Exception as e:
+                # 실패한 소스의 미완 트랜잭션이 다음 소스 commit에 섞이지 않도록 되돌린다.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                st["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                print(f"[err] {src['id']}: {st['error']}", flush=True)
+            src_stats.append(st)
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
 
     duration_ms = int((time.time() - t0) * 1000)
     ok = sum(1 for s in src_stats if s["ok"])
@@ -510,6 +735,7 @@ def run_collect(args) -> dict:
         "sources_total": len(src_stats), "sources_ok": ok, "sources_fail": fail,
         "fetched": total_fetched, "new": total_new, "dup": total_dup, "noise": total_noise,
         "duration_ms": duration_ms, "dry_run": bool(args.dry_run),
+        "yt_requests": yt_budget["requests"], "yt_requests_max": yt_budget["max"],
         "sources": src_stats,
     }
     if not args.dry_run:
@@ -522,7 +748,7 @@ def run_collect(args) -> dict:
     conn.close()
 
     # public_events.json + delta + pending (수집 결과 반영)
-    if not args.dry_run and not args.no_export:
+    if not args.dry_run and not args.no_export and total_fetched > 0:
         import export_public
         ex = export_public.build_all(db_path=db_path, today=today, dist_dir=DIST_DIR,
                                      reports_dir=REPORTS_DIR, write_delta=True)
@@ -542,7 +768,13 @@ def main():
     ap.add_argument("--delay", type=float, default=2.0, help="요청 간 최소 간격(초)")
     ap.add_argument("--timeout", type=float, default=25.0)
     ap.add_argument("--sources", default="", help="쉼표로 소스 id 제한")
-    ap.add_argument("--repair-db", action="store_true", help="DB 1회성 정리(mojibake 삭제·winners0·금지문자·ngram 재구축)")
+    ap.add_argument("--repair-db", action="store_true", help="DB 1회성 정리(mojibake 삭제·winners0·금지문자·ngram 재구축·notes 재시드)")
+    ap.add_argument("--youtube-channels", default=str(YOUTUBE_CHANNELS_DEFAULT), help="유튜브 채널 와치리스트 JSON 경로")
+    ap.add_argument("--yt-delay", type=float, default=0.6, help="유튜브 요청 간 최소 간격(초)")
+    ap.add_argument("--yt-max-requests", type=int, default=400, help="유튜브 1회 실행 요청 상한(기본 400 = 검색 25 + 채널 190×2)")
+    ap.add_argument("--yt-posts-all", action="store_true", help="채널 게시물(/posts)을 격일 대신 매 실행 전 채널 확인")
+    ap.add_argument("--yt-max-channels", type=int, default=220, help="와치리스트 자동 누적 상한")
+    ap.add_argument("--yt-no-auto-add", action="store_true", help="검색 결과에서 와치리스트 자동 누적 안 함")
     ap.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 수집·분류만")
     ap.add_argument("--no-export", action="store_true", help="public export 생략")
     args = ap.parse_args()

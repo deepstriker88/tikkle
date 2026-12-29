@@ -304,37 +304,42 @@ def url_key(u) -> str | None:
     host = (p.netloc or "").lower().removeprefix("www.").removeprefix("m.")
     path = p.path or ""
     q = parse_qs(p.query)
-    m = re.search(r"instagram\.com/(?:p|reels?|tv)/([A-Za-z0-9_-]+)", u)
-    if m:
-        return "ig:" + m.group(1)
-    if "youtube.com" in host:
+    # 도메인은 host 점 경계로만 판정한다(evilinstagram.com 같은 도메인이 통과하지 않도록).
+    if host_is(host, "instagram.com"):
+        m = re.match(r"/(?:p|reels?|tv)/([A-Za-z0-9_-]+)", path)
+        if m:
+            return "ig:" + m.group(1)
+    if host_is(host, "youtube.com"):
         if q.get("v"):
             return "yt:" + q["v"][0][:11]
         m = re.search(r"/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})", path)
         if m:
             return "yt:" + m.group(1)
+        m = re.match(r"/post/([A-Za-z0-9_-]+)", path)
+        if m:
+            return "ytpost:" + m.group(1)
     if host == "youtu.be":
         m = re.match(r"/([A-Za-z0-9_-]{11})", path)
         if m:
             return "yt:" + m.group(1)
-    if "blog.naver.com" in host:
+    if host_is(host, "blog.naver.com"):
         m = re.match(r"/([A-Za-z0-9_-]+)/(\d+)", path)
         if m:
             return f"blog:{m.group(1).lower()}/{m.group(2)}"
         if "PostView.naver" in path and q.get("blogId") and q.get("logNo"):
             return f"blog:{q['blogId'][0].lower()}/{q['logNo'][0]}"
-    m = re.search(r"blog\.naver\.com/([A-Za-z0-9_-]+)/(\d+)", u)
-    if m:
-        return f"blog:{m.group(1).lower()}/{m.group(2)}"
-    m = re.search(r"form\.naver\.com/(?:response|apply)/([A-Za-z0-9_-]+)", u)
-    if m:
-        return "nform:" + m.group(1)
-    m = re.search(r"docs\.google\.com/forms/d/e/([A-Za-z0-9_-]+)", u)
-    if m:
-        return "gform:" + m.group(1)
-    m = re.search(r"forms\.gle/([A-Za-z0-9_-]+)", u)
-    if m:
-        return "gform:gle:" + m.group(1)
+    if host == "form.naver.com":
+        m = re.match(r"/(?:response|apply)/([A-Za-z0-9_-]+)", path)
+        if m:
+            return "nform:" + m.group(1)
+    if host == "docs.google.com":
+        m = re.match(r"/forms/d/e/([A-Za-z0-9_-]+)", path)
+        if m:
+            return "gform:" + m.group(1)
+    if host == "forms.gle":
+        m = re.match(r"/([A-Za-z0-9_-]+)", path)
+        if m:
+            return "gform:gle:" + m.group(1)
     if not host:
         return None
     path = re.sub(r"/+$", "", path) or "/"
@@ -359,6 +364,7 @@ AGGREGATOR_HOSTS = (
     "cardtyranno.com", "getggulggeok.com", "benefitmadang.com", "suto.co.kr",
     "muse-tip.pages.dev", "minmax10.com", "gogyeon.com", "silsuryung.com", "jjujju.com",
     "semoapptech.com", "bapdodi.cloud", "today-event-news.blogspot.com",
+    "events.kr", "moadeuk.com", "rafflepan.com", "donzomyo.kr", "mygiftmoa.com", "zoob.tistory.com",
     "blogspot.com", "blogger.com", "tistory.com", "brunch.co.kr", "velog.io",
     "google.com", "search.naver.com", "naver.me", "buly.kr", "bit.ly", "t.co",
     "linktr.ee", "litt.ly", "threads.net", "threads.com", "x.com", "twitter.com",
@@ -371,6 +377,13 @@ def url_host(u) -> str:
         return (urlparse(str(u or "")).netloc or "").lower().removeprefix("www.")
     except Exception:
         return ""
+
+
+def host_is(host, domain: str) -> bool:
+    """도메인 점 경계 일치. evilnaver.com 이 naver.com 으로 통과하지 않도록 한다."""
+    h = (host or "").lower().rstrip(".")
+    d = (domain or "").lower().rstrip(".")
+    return h == d or h.endswith("." + d)
 
 
 def is_aggregator_url(u) -> bool:
@@ -387,13 +400,13 @@ def is_weak_link(u) -> bool:
     h = url_host(u)
     if "google.com/search" in u or "search.naver.com" in u:
         return True
-    if "instagram.com" in h and not re.search(r"/(p|reel|reels|tv)/", u):
+    if host_is(h, "instagram.com") and not re.search(r"/(p|reel|reels|tv)/", u):
         return True
-    if ("youtube.com" in h or h == "youtu.be") and not (
-        re.search(r"(/watch|/shorts/|/live/|/embed/)", u) or h == "youtu.be"
+    if (host_is(h, "youtube.com") or h == "youtu.be") and not (
+        re.search(r"(/watch|/shorts/|/live/|/embed/|/post/)", u) or h == "youtu.be"
     ):
         return True
-    if "blog.naver.com" in h and not re.search(r"blog\.naver\.com/[A-Za-z0-9_-]+/\d+", u):
+    if host_is(h, "blog.naver.com") and not re.search(r"blog\.naver\.com/[A-Za-z0-9_-]+/\d+", u):
         return True
     return is_aggregator_url(u)
 
@@ -408,10 +421,11 @@ def official_url_kind(u) -> str | None:
         return None
     host = (p.netloc or "").lower().removeprefix("www.")
     path = p.path or ""
-    if host.endswith("instagram.com"):
+    if host_is(host, "instagram.com"):
         return "instagram" if re.search(r"/(p|reels?|tv)/[A-Za-z0-9_-]+", path) else None
-    if host.endswith("youtube.com") or host == "youtu.be":
-        ok = bool(re.search(r"(/watch|/shorts/|/live/|/embed/)", path)) or host == "youtu.be"
+    if host_is(host, "youtube.com") or host == "youtu.be":
+        # 유튜브 영상(watch/shorts/live/embed) + 채널 게시물(post)을 공식 원문으로 인정
+        ok = bool(re.search(r"(/watch|/shorts/|/live/|/embed/|/post/)", path)) or host == "youtu.be"
         return "youtube" if ok else None
     if host in ("blog.naver.com", "m.blog.naver.com"):
         return "blog" if re.match(r"^/[A-Za-z0-9_-]+/\d+", path) else None
@@ -428,7 +442,8 @@ def official_url_kind(u) -> str | None:
         "today-joopjoop-bsi.pages.dev", "event.nalmada.net", "jupjup.app", "cardmatch.kr",
         "cardtyranno.com", "getggulggeok.com", "benefitmadang.com", "suto.co.kr",
         "muse-tip.pages.dev", "minmax10.com", "gogyeon.com", "silsuryung.com", "jjujju.com",
-        "semoapptech.com", "bapdodi.cloud", "today-event-news.blogspot.com", "blogspot.com",
+        "semoapptech.com", "bapdodi.cloud", "today-event-news.blogspot.com", "events.kr", "moadeuk.com",
+        "rafflepan.com", "donzomyo.kr", "mygiftmoa.com", "blogspot.com",
         "blogger.com", "tistory.com", "brunch.co.kr", "velog.io", "google.com",
         "search.naver.com", "naver.me", "buly.kr", "bit.ly", "t.co", "linktr.ee", "litt.ly",
         "threads.net", "threads.com", "x.com", "twitter.com", "facebook.com",
@@ -814,6 +829,26 @@ def clean_agency(agency, title="") -> str:
     return a
 
 
+def flags_set(flags) -> set[str]:
+    """flags 를 항상 set[str] 으로 통일(JSON 문자열·리스트·쉼표 구분 모두 허용)."""
+    if flags is None:
+        return set()
+    if isinstance(flags, str):
+        s = flags.strip()
+        if not s:
+            return set()
+        try:
+            v = json.loads(s)
+            if isinstance(v, list):
+                return {str(x) for x in v}
+        except Exception:
+            pass
+        return {x.strip() for x in s.split(",") if x.strip()}
+    if isinstance(flags, (list, tuple, set, frozenset)):
+        return {str(x) for x in flags}
+    return {str(flags)}
+
+
 def noise_reason(agency, title, prize, deadline="", method="", url="", flags=None) -> str | None:
     """공개 이벤트가 아닌 노이즈 사유 코드(없으면 None).
 
@@ -844,7 +879,7 @@ def noise_reason(agency, title, prize, deadline="", method="", url="", flags=Non
         if survey_like:
             return "no_prize_survey"
     if not str(deadline or "").strip():
-        fl = flags if flags is not None else []
+        fl = flags_set(flags)
         if "fee" in fl:
             return "nodeadline_fee"
         if _NOISE_MARKETING_RE.search(t):
@@ -852,3 +887,112 @@ def noise_reason(agency, title, prize, deadline="", method="", url="", flags=Non
         if agency_looks_broken(a, t):
             return "nodeadline_broken_agency"
     return None
+
+
+# ──────────────────────────────────────────────────────────────
+# 유튜브 소규모 채널 이벤트 필터 (2026-12-29)
+#   제목에 이벤트·나눔·추첨·선물·기프티콘·경품·댓글 류가 있고,
+#   공고·건설·경기·정부 같은 무관 키워드가 없을 때만 유튜브 이벤트로 본다.
+#   (유튜브 수집 후보 생성 단계에서만 쓴다 — 기존 대장 시드 행 필터에는 쓰지 않는다)
+# ──────────────────────────────────────────────────────────────
+YT_EVENT_RE = re.compile(
+    r"이벤트|나눔|추첨|선물|경품|기프티콘|기프트\s*카드|상품권|증정|"
+    r"(?<!부탁)(?<!감사)(?<!말씀)(?<!양해)(?<!소개)(?<!전해)(?<!전해 )(?<!안내)(?<!안내 )"
+    r"(?<!추천)(?<!설명)(?<!설명 )(?<!알려)(?<!문의)(?<!요청)(?<!신청)(?<!사과)드립니다|"
+    r"구독자\s*(?:이벤트|감사|기념|특별|한정|전용|100|1,?000|천|만|돌파|달성|모집|나눔|추첨|선물)|"
+    r"팔로워\s*(?:이벤트|기념|감사|돌파|달성|100|천|만)|"
+    r"댓글|giveaway|래플|raffle", re.I)
+# 제목에는 이벤트 키워드가 없지만 설명·본문 앞부분에 '명확한 이벤트 문구'가 있는 경우만 통과
+YT_DESC_EVENT_RE = re.compile(
+    r"(?:댓글|구독자|팔로워|나눔|추첨|경품|이벤트)\s*(?:이벤트|참여|추첨|안내|진행)|"
+    r"이벤트\s*(?:안내|기간|참여|진행|공지)|경품\s*(?:증정|추첨|으로|지급)|"
+    r"(?:증정|드림|드립니다|나눔)\s*(?:이벤트|합니다|해요|해드려요|해드립니다)", re.I)
+YT_NOISE_RE = re.compile(
+    r"공고|입찰|채용|시공\s*(?:사례|현장|업체)|건설|"
+    r"경기\s*(?:결과|종합|일정|하이라이트|프리뷰|장)|축구|야구|농구|배구|골프|"
+    r"정부\s*(?:정책|지원|공고|발표)|정책\s*(?:발표|설명회|토론)|법안|국회|선거|"
+    r"재난|태풍|날씨|주가|증시|코인\s*(?:시세|전망|급등|폭락)|환율|로또|운세|"
+    r"발표회|컨퍼런스|박람회|전시회|학회|세미나|웨비나|설명회|언팩|"
+    r"공모전|경진대회|자격증|인강|특강|보도\s*기사|뉴스|"
+    # 당첨자 발표·결과 공개 영상/게시물은 응모할 수 있는 이벤트가 아니므로 제외
+    r"당첨|축하드립니다|축하합니다|결과\s*발표|추첨\s*결과|발표하|재추첨|"
+    # 댓글 참여 유도만 하는 일반 영상/게시물(“댓글로 남겨주세요” 류) 제외
+    r"댓글로\s*(?:남겨|알려|적어|자유|의견|간단히)|댓글에도|댓글\s*\d+\s*개|"
+    r"나눔\s*완료|이벤트\s*종료된|마감\s*완료", re.I)
+# 판매·할인 프로모션은 '나눔·추첨' 같은 증정 신호가 함께 있을 때만 이벤트로 본다
+YT_PROMO_RE = re.compile(r"할인|프로모션|보상\s*판매|특가|세일|쿠폰\s*팩|페이백|캐시백", re.I)
+YT_GIVEAWAY_RE = re.compile(
+    r"나눔|추첨|경품|기프티콘|상품권|증정|선물|드립니다|드림|래플|giveaway|댓글|구독자|팔로워", re.I)
+
+
+YT_WINNER_RE = re.compile(r"당첨|축하드립니다|축하합니다|결과\s*발표|추첨\s*결과|발표하|재추첨")
+# 언론사·뉴스 채널은 '무료 나눔' 사건보도 같은 기사가 섞여 들어오므로 키워드 검색 결과에서 채널명으로 제외
+YT_NEWS_CHANNEL_RE = re.compile(r"뉴스|News|신문|일보|사건반장|연합뉴스|JTBC|MBN|TV조선|채널A|SBS|KBS|MBC|YTN", re.I)
+
+
+def youtube_event_reason(title: str) -> str | None:
+    """유튜브 영상·게시물 제목이 이벤트 후보인지 판정. 통과면 None."""
+    t = str(title or "").strip()
+    if not t:
+        return "yt_empty"
+    if YT_NOISE_RE.search(t):
+        return "yt_offtopic"
+    if YT_PROMO_RE.search(t) and not YT_GIVEAWAY_RE.search(t):
+        return "yt_promo"
+    if not YT_EVENT_RE.search(t):
+        return "yt_not_event"
+    return None
+
+
+def youtube_desc_event(text: str) -> bool:
+    """제목에 이벤트 키워드가 없을 때 설명·본문 앞부분에서 강한 이벤트 문구를 확인."""
+    t = str(text or "").strip()
+    if not t:
+        return False
+    if YT_NOISE_RE.search(t[:200]):
+        return False
+    return bool(YT_DESC_EVENT_RE.search(t[:400]))
+
+
+# ──────────────────────────────────────────────────────────────
+# 정확도 자동 정화 규칙 (2026-12-29 Phase 2)
+# ──────────────────────────────────────────────────────────────
+_YEAR_RE = re.compile(r"(?<!\d)(20[0-9]{2})(?!\d)")
+
+
+_YEAR_BRAND_RE = re.compile(r"(?:SINCE|since|설립|창립|출시|개업|오픈)\s*20\d{2}")
+
+
+def past_year_reason(title, today: datetime.date | None = None) -> str | None:
+    """제목에 연도가 있는데 모두 '올해 이전'이면 작년/재작년 게시물로 보고 차단(과거 연도 게시물).
+    브랜드 문구(SINCE 2008 등)는 연도 참조로 보지 않는다."""
+    t = _YEAR_BRAND_RE.sub(" ", str(title or ""))
+    yrs = [int(y) for y in _YEAR_RE.findall(t)]
+    if not yrs:
+        return None
+    today = today or today_kst()
+    if max(yrs) < today.year:
+        return "past_year"
+    return None
+
+
+def sanitize_deadline(deadline: str, today: datetime.date | None = None) -> str:
+    """마감일이 1년 넘게 미래(파싱 오류로 연도가 튄 값)면 버린다."""
+    d = to_date(deadline)
+    if not d:
+        return ""
+    today = today or today_kst()
+    if d.year > today.year + 1:
+        return ""
+    return deadline
+
+
+def sanitize_winner_count(wc):
+    """인원수로 볼 수 없는 값(0 이하·10만 초과)은 미상으로 돌린다."""
+    try:
+        if wc is None:
+            return None
+        wc = int(wc)
+    except Exception:
+        return None
+    return wc if 1 <= wc <= 100000 else None

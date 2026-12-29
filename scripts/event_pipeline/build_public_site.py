@@ -25,9 +25,10 @@
   * 안전: 산출물 전 파일을 public_denylist.json 기준으로 재검사(개인정보·내부 규정 0건 assert).
   * 의존성: 표준 라이브러리만 사용.
 
-run.sh 연동 옵션(추후 1줄):
-  현재 run.sh 는 `exec python3 "$HERE/collector.py" "$@"` 이므로, 연동 시 exec 를 빼고
-  그 아래 줄에 `python3 "$HERE/build_public_site.py"` 를 추가하면 된다.
+run.sh 연동:
+  run.sh 가 collector.py 실행(내부 export_public) 뒤 `python3 "$HERE/build_public_site.py"` 를
+  자동 호출해 dist/public_events.json → public_site/ 를 매 실행마다 동기화한다
+  (--dry-run / --no-export 실행은 건너뜀).
 """
 from __future__ import annotations
 
@@ -61,8 +62,10 @@ FIELDS = (
     "id", "platform", "agency", "title", "prize", "winner_count", "deadline", "d_day",
     "announcement_date", "announcement_channel", "method_summary", "is_over_50k",
     "requires_login", "requires_tag", "requires_story", "requires_fee", "region_limit",
-    "official_url", "updated_at",
+    "official_url", "updated_at", "participants", "competition", "competition_source",
 )
+RADAR_PRIZE_RE = re.compile(r"기프티콘|커피|아메리카노|라떼|상품권|금액권|네이버페이|포인트|쿠폰|교환권|배달|치킨|피자|버거|편의점|베이커리|아이스크림|카페")
+RADAR_TOPIC_RE = re.compile(r"공구|키보드|키캡|모니터|데스크|스피커|이어폰|헤드폰|마우스|노트북|태블릿|가전|PC|피씨|IT|테크|충전|보조배터리|스마트워치|워치|공기청정기|청소기|냉장고|세탁기|TV|셋업|프린터|라우터|공유기", re.I)
 
 KST = datetime.timezone(datetime.timedelta(hours=9))
 _DEADLINE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -125,6 +128,9 @@ def normalize_event(ev: dict) -> dict | None:
         "region_limit": _s(ev.get("region_limit")),
         "official_url": url,
         "updated_at": _s(ev.get("updated_at")) or "",
+        "participants": _int_or_none(ev.get("participants")),
+        "competition": _s(ev.get("competition")),
+        "competition_source": _s(ev.get("competition_source")),
     }
 
 
@@ -232,6 +238,39 @@ class Deny:
         return hits
 
 
+# ──────────────────────────────────────────────────────────────
+# 티끌모아 0토큰 레이더 — 조건 맞춤 고효율 피드 (D-0~D-1 · 무로그인·무료 · 기프티콘/IT·공구·데스크)
+# ──────────────────────────────────────────────────────────────
+def build_radar(events: list[dict], generated_at: str) -> dict:
+    items = []
+    for e in events:
+        if e.get("requires_login") or e.get("requires_fee"):
+            continue
+        d = e.get("d_day")
+        if d is None or d < 0 or d > 1:
+            continue
+        text = " ".join(x for x in (e.get("title") or "", e.get("prize") or "", e.get("agency") or "") if x)
+        tags = []
+        if RADAR_PRIZE_RE.search(e.get("prize") or "") or RADAR_PRIZE_RE.search(e.get("title") or ""):
+            tags.append("기프티콘·커피")
+        if RADAR_TOPIC_RE.search(text):
+            tags.append("IT·공구·데스크")
+        if not tags:
+            continue
+        it = dict(e)
+        it["radar_tags"] = tags
+        items.append(it)
+    items.sort(key=lambda x: (x.get("d_day") if x.get("d_day") is not None else 99,
+                              x.get("deadline") or "9999-99-99", x.get("platform") or "", x.get("title") or ""))
+    return {
+        "generated_at": generated_at,
+        "criteria": {"d_day": "0~1 (D-0~D-1)", "requires_login": False, "requires_fee": False,
+                     "tags": ["기프티콘·커피", "IT·공구·데스크"]},
+        "count": len(items),
+        "items": items,
+    }
+
+
 def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
     """public_site/ 전 파일 재검사: 개인정보·내부 규정·전화·이메일 0건 + org 용어 위치 제한 + JSON/XML 파싱."""
     problems: list[str] = []
@@ -296,8 +335,8 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
             for w in deny.org_terms:
                 if w in text:
                     problems.append(f"{rel}: org:{w}")
-    if json_files != 7:
-        problems.append(f"json_files={json_files} (expected 7)")
+    if json_files != 8:
+        problems.append(f"json_files={json_files} (expected 8)")
     if problems:
         raise AssertionError("public_site 검증 실패: " + json.dumps(sorted(set(problems))[:30], ensure_ascii=False))
     return {"files": files, "json_files": json_files, "rss_items": rss_items}
@@ -315,6 +354,8 @@ def build_llms(events: list[dict], counts: dict, closing_count: int, generated_a
         "## 데이터 경로 (이 파일 기준 상대 경로 · 각 JSON은 이벤트 객체 배열)",
         f"- 전체: data/events.json ({n:,}건) · 매체별: data/instagram.json ({counts['instagram']:,}) · data/youtube.json ({counts['youtube']:,}) · data/blog.json ({counts['blog']:,}) · data/survey.json ({counts['survey']:,})",
         f"- 마감 임박(D-0~D-3): data/closing_soon.json ({closing_count:,}건) · 메타: data/meta.json · RSS 2.0: rss.xml · 웹: index.html",
+        "- 0토큰 레이더(D-0~D-1·무로그인·무료·기프티콘/IT·공구·데스크): data/radar.json",
+        "- 스키마 추가: participants(관측 공개 댓글 수|null), competition(관측 경쟁률 '~1:N'|null — 비공개면 null), competition_source",
         "",
         "## 스키마 (마감일 오름차순, 마감일 미표기 항목은 맨 뒤)",
         "- id, platform(instagram|youtube|blog|survey), agency, title, prize, winner_count, deadline(YYYY-MM-DD|null), d_day(int|null, 0=당일 마감)",
@@ -563,6 +604,7 @@ button{font:inherit;cursor:pointer}
 .meta .dday.d-far{color:var(--muted);font-weight:500}
 .meta .dday.d-none{color:var(--faint);font-weight:500}
 .meta .count{flex:none;font-variant-numeric:tabular-nums}
+.meta .odds{flex:none;font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted)}
 .meta .cond{flex:none;font-size:11.5px;color:var(--faint);white-space:nowrap}
 .card.is-open{background:var(--row-hover)}
 .card.is-open .title,.card.is-open .prize{white-space:normal;overflow:visible;text-overflow:clip}
@@ -776,6 +818,14 @@ footer a:hover{color:var(--accent);text-decoration:underline}
     const cnt = (ev.winner_count !== null && ev.winner_count !== undefined && Number(ev.winner_count) > 0)
       ? Number(ev.winner_count).toLocaleString('ko-KR') + '명' : '미표기';
     meta.appendChild(h('span', 'count', cnt));
+    if (ev.competition) {
+      meta.appendChild(h('span', 'dot', '·'));
+      const od = h('span', 'odds', ev.competition);
+      od.title = '관측 경쟁률 ' + ev.competition +
+        (ev.participants ? ' · 공개 댓글 ' + Number(ev.participants).toLocaleString('ko-KR') + '개 기준' : '') +
+        (ev.competition_source ? ' (' + ev.competition_source + ')' : '');
+      meta.appendChild(od);
+    }
     main.appendChild(meta);
     card.appendChild(main);
     const url = safeUrl(ev.official_url);
@@ -1035,7 +1085,7 @@ footer a:hover{color:var(--accent);text-decoration:underline}
 # ──────────────────────────────────────────────────────────────
 def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT,
           deny_path: Path | str = DENYLIST_PATH, base_url: str = DEFAULT_BASE_URL,
-          rss_limit: int = 100) -> dict:
+          rss_limit: int = 100, min_events: int = 200) -> dict:
     source = Path(source)
     out_dir = Path(out_dir)
     deny_path = Path(deny_path)
@@ -1101,16 +1151,36 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
         },
     }
 
+    # 가드: 빈/급감 산출물로 사이트를 덮어쓰지 않는다(최소 200건 + 직전 total의 50% 이상).
+    MIN_PUBLIC_BUILD = int(min_events)
+    prev_total = 0
+    _mp = out_dir / "data" / "meta.json"
+    if _mp.exists():
+        try:
+            prev_total = int(json.loads(_mp.read_text(encoding="utf-8")).get("total") or 0)
+        except Exception:
+            prev_total = 0
+    if len(events) < MIN_PUBLIC_BUILD or (prev_total >= MIN_PUBLIC_BUILD and len(events) < int(prev_total * 0.5)):
+        raise AssertionError(
+            f"[guard] public site 이벤트 {len(events)}건 < 최소 {MIN_PUBLIC_BUILD}/직전 {prev_total}건의 50% — 산출물 미갱신")
+
     out_dir.mkdir(parents=True, exist_ok=True)
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+
+    radar = build_radar(events, generated_at)
+    meta["radar_count"] = radar["count"]
+    meta["files"]["radar"] = "data/radar.json"
+    meta["files"]["radar_rss"] = "rss_radar.xml"
 
     outputs: dict[str, str] = {
         "index.html": INDEX_HTML if INDEX_HTML.endswith("\n") else INDEX_HTML + "\n",
         "llms.txt": build_llms(events, counts, len(closing), generated_at),
         "rss.xml": build_rss(events, base_url, generated_at, limit=rss_limit),
+        "rss_radar.xml": build_rss(radar["items"], base_url, generated_at, limit=rss_limit),
         "data/events.json": _dump_compact(events),
         "data/closing_soon.json": _dump_compact(closing),
+        "data/radar.json": json.dumps(radar, ensure_ascii=False, indent=1) + "\n",
         "data/meta.json": json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
     }
     for p in PLATFORMS:

@@ -16,9 +16,11 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -43,6 +45,25 @@ PLATFORM_ANNOUNCE = {
 ORG_ALLOWED_FIELDS = cm.ORG_ALLOWED_FIELDS
 Deny = cm.Deny
 DENY = Deny(DENYLIST_PATH)
+
+
+def atomic_write_text(path: Path | str, text: str) -> None:
+    """같은 디렉터리의 임시 파일에 쓰고 os.replace 로 원자적 교체(반쪽 파일 방지)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _method_clean(s) -> str:
@@ -72,6 +93,7 @@ def row_to_public(row: sqlite3.Row, today: datetime.date) -> dict:
             wc = int(wc)
         except Exception:
             wc = None
+        wc = cm.sanitize_winner_count(wc)
     agency = DENY.strip_from(cm.sanitize_text(cm.clean_agency(row["agency"], row["title"]) or "", 80))
     title = DENY.strip_from(cm.sanitize_text(row["title"] or "", 120))
     prize = DENY.strip_from(cm.sanitize_text(row["prize"] or "", 120))
@@ -103,24 +125,76 @@ def row_to_public(row: sqlite3.Row, today: datetime.date) -> dict:
     return item
 
 
+def _fmt_odds(odds: float) -> str:
+    if odds >= 10:
+        return "~1:" + f"{round(odds):,}"
+    return "~1:" + f"{odds:.1f}".rstrip("0").rstrip(".")
+
+
+def enrich_competition(item: dict, by_key: dict, by_title: dict) -> None:
+    """관측 경쟁률(공개 댓글 수 ÷ 당첨 인원) — HTTP로 확인된 값만. 없으면 필드 null(추정 금지)."""
+    item["participants"] = None
+    item["competition"] = None
+    item["competition_source"] = None
+    ukey = cm.url_key(item.get("official_url") or "") or ""
+    st = by_key.get(ukey) or by_title.get(cm.norm_title(item.get("title") or ""))
+    if not st:
+        return
+    comments = st["comments"]
+    winners = item.get("winner_count") or st["winners"]
+    odds = st["odds"]
+    if not odds and comments and winners:
+        try:
+            odds = float(comments) / float(winners)
+        except Exception:
+            odds = None
+    if not odds or float(odds) <= 0:
+        return
+    item["participants"] = int(comments) if comments else None
+    item["competition"] = _fmt_odds(float(odds))
+    item["competition_source"] = st["source"] or "집계"
+
+
 def build_items(conn: sqlite3.Connection, today: datetime.date):
     rows = conn.execute("SELECT * FROM events WHERE public_ok=1 ORDER BY id").fetchall()
     items = []
     seen_ids, seen_urls = set(), set()
-    dropped = {"expired": 0, "banned": 0, "no_official_url": 0, "bad": 0, "noise": 0}
+    dropped = {"expired": 0, "banned": 0, "no_official_url": 0, "bad": 0, "noise": 0,
+               "mojibake": 0, "past_year": 0, "dup_title": 0, "dup_url": 0, "bad_deadline": 0}
+    # 관측 경쟁률(event_stats) 로드 — 테이블이 없으면 빈 맵
+    stats_by_key, stats_by_title = {}, {}
+    try:
+        for sr in conn.execute("SELECT * FROM event_stats").fetchall():
+            if sr["url_key"]:
+                stats_by_key[sr["url_key"]] = sr
+            if sr["title_norm"]:
+                stats_by_title.setdefault(sr["title_norm"], sr)
+    except Exception:
+        pass
     pending = []
     now_iso = cm.now_kst().isoformat(timespec="seconds")
+    seen_title_keys = set()
     for row in rows:
         # 노이즈 게이트(무경품 행정설문·뉴스 오탐·마감미표기 저품질) — DB에 이미 있어도 공개 제외
         if cm.noise_reason(row["agency"], row["title"], row["prize"], row["deadline"],
                            row["method"], row["url"], row["flags"]):
             dropped["noise"] += 1
             continue
+        # 깨진 인코딩(mojibake)·과거 연도 제목 자동 차단
+        if any(cm.looks_mojibake(row[k]) for k in ("title", "agency", "prize")):
+            dropped["mojibake"] += 1
+            continue
+        if cm.past_year_reason(row["title"], today):
+            dropped["past_year"] += 1
+            continue
         dl = row["deadline"] or ""
         if dl:
             d = cm.to_date(dl)
             if d and d < today:
                 dropped["expired"] += 1
+                continue
+            if d and d.year > today.year + 1:
+                dropped["bad_deadline"] += 1
                 continue
         url = row["url"] or ""
         if not url or cm.official_url_kind(url) is None:
@@ -145,10 +219,20 @@ def build_items(conn: sqlite3.Connection, today: datetime.date):
         if DENY.item_violations(item):
             dropped["banned"] += 1
             continue
-        if item["id"] in seen_ids or item["official_url"] in seen_urls:
+        ukey = cm.url_key(item["official_url"]) or item["official_url"]
+        tkey = (item["platform"], cm.norm_org(item.get("agency") or ""), cm.norm_title(item.get("title") or ""))
+        enrich_competition(item, stats_by_key, stats_by_title)
+        if item["id"] in seen_ids or item["official_url"] in seen_urls or ukey in seen_urls:
+            dropped["dup_url"] += 1
+            continue
+        # 제목 중복 제거는 의미 있는 길이(정규화 12자 이상)만 — '키보드'·'공구' 같은 짧은 대장 시드 제목은 서로 다른 이벤트
+        if tkey[1] and len(tkey[2]) >= 12 and tkey in seen_title_keys:
+            dropped["dup_title"] += 1
             continue
         seen_ids.add(item["id"])
         seen_urls.add(item["official_url"])
+        seen_urls.add(ukey)
+        seen_title_keys.add(tkey)
         items.append(item)
     items.sort(key=lambda x: (x["deadline"] or "9999-99-99", x["platform"], x["agency"] or "", x["title"]))
     return items, pending, dropped
@@ -236,7 +320,7 @@ def _delta_md(date: str, items: list[dict], run_stats: dict | None, pending_n: i
 
 def build_all(db_path: Path | str = DEFAULT_DB, today: datetime.date | None = None,
               dist_dir: Path | str = DIST_DIR, reports_dir: Path | str = REPORTS_DIR,
-              write_delta: bool = True) -> dict:
+              write_delta: bool = True, min_items: int = 300) -> dict:
     today = today or cm.today_kst()
     date = today.isoformat()
     db_path = Path(db_path)
@@ -252,7 +336,18 @@ def build_all(db_path: Path | str = DEFAULT_DB, today: datetime.date | None = No
     out_path = dist_dir / "public_events.json"
     body = json.dumps(items, ensure_ascii=False, indent=1)
     assert_clean(body, items, "public_events.json")
-    out_path.write_text(body, encoding="utf-8")
+    # 가드: 빈/급감 JSON 으로 사이트를 덮어쓰지 않는다(최소 건수 + 직전 대비 50% 미만이면 중단).
+    prev_n = 0
+    if out_path.exists():
+        try:
+            prev_n = len(json.loads(out_path.read_text(encoding="utf-8")))
+        except Exception:
+            prev_n = 0
+    MIN_PUBLIC_ITEMS = int(min_items)
+    if len(items) < MIN_PUBLIC_ITEMS or (prev_n >= MIN_PUBLIC_ITEMS and len(items) < int(prev_n * 0.5)):
+        raise AssertionError(
+            f"[guard] public_events.json {len(items)}건 < 최소 {MIN_PUBLIC_ITEMS}건/직전 {prev_n}건의 50% — 덮어쓰기 중단")
+    atomic_write_text(out_path, body)
 
     # 그날 신규분 (first_seen == date) — 공개와 동일 스키마
     new_rows = conn.execute("SELECT * FROM events WHERE first_seen=? AND public_ok=1 ORDER BY id", (date,)).fetchall()
@@ -292,7 +387,7 @@ def build_all(db_path: Path | str = DEFAULT_DB, today: datetime.date | None = No
     delta_doc = {"date": date, "count": len(new_items), "events": new_items}
     delta_body = json.dumps(delta_doc, ensure_ascii=False, indent=1)
     assert_clean(delta_body, new_items, delta_path.name)
-    delta_path.write_text(delta_body, encoding="utf-8")
+    atomic_write_text(delta_path, delta_body)
 
     md_path = reports_dir / f"event_delta_{date}.md"
     md_text = _delta_md(date, new_items, run_stats, len(pending))
@@ -302,14 +397,14 @@ def build_all(db_path: Path | str = DEFAULT_DB, today: datetime.date | None = No
         if w in masked_md:
             masked_md = masked_md.replace(w, "")
     md_text = DENY._unmask(masked_md)
-    md_path.write_text(md_text, encoding="utf-8")
+    atomic_write_text(md_path, md_text)
 
     pending_path = reports_dir / "private_pending_urls.json"
     pending_doc = {"updated_at": cm.now_kst().isoformat(timespec="seconds"),
                    "count": len(pending),
                    "note": "집계 사이트 URL만 있어 public_events.json 에서 제외한 참고용 목록",
                    "events": pending}
-    pending_path.write_text(json.dumps(pending_doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    atomic_write_text(pending_path, json.dumps(pending_doc, ensure_ascii=False, indent=1))
 
     summary = {
         "date": date, "public_events": len(items), "delta_count": len(new_items),

@@ -1,0 +1,1836 @@
+{
+ "_comment": "티끌모아 유튜브 와치리스트. channels 배열에 한 줄(handle 또는 channel_id)만 추가하면 다음 실행부터 매일 수집됩니다. group: 공구|IT·가전|데스크테리어|커스텀키보드|생활테크|자동수집|기타",
+ "version": 1,
+ "updated_at": "2026-12-29T20:27:34+09:00",
+ "channels": [
+  {
+   "channel_id": "UCOn6fXjZG2kxG0mMH6jKlfA",
+   "handle": "@윤툴툴",
+   "name": "윤툴툴",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCd1IveTHngTF8ZyQ9f6uchw",
+   "handle": "@Hwangbujang",
+   "name": "공구왕황부장",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCYmyCX2LKqNqsPKPgDk4zOA",
+   "handle": "@gonggunamja",
+   "name": "공구남자",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCceCHT4v9YF-0mblyqXb-gA",
+   "handle": "@09brothers",
+   "name": "공구브라더스(09brothers)",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCv9KfRS16BxoQdJhYNFAHGw",
+   "handle": "@toolplayer",
+   "name": "TOOL PLAYER",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCzesNi1KZFLwOv5EmvOALIg",
+   "handle": "@beartools",
+   "name": "베어툴스 BEAR TOOLS",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCjRnEnNbcMt1f4xX0ILt5Mg",
+   "handle": "@HWS_TV",
+   "name": "철물점TV",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCRTTfxrly_r8dhboJ8Oa0cQ",
+   "handle": "@09hero",
+   "name": "공구히어로TV",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCIz9KJUZXcPDBbnfcidHG2Q",
+   "handle": "@dasawa",
+   "name": "다사와공구",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UC9PDTIlXbY-qPz2BDI6pzZw",
+   "handle": "@woodkim_osan",
+   "name": "우드킴TV woodkim",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCKKCLCvyboMPX_SinhoR8kg",
+   "handle": "@zamtool_official",
+   "name": "잼툴",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCx-LahKn6CvQFtcGRWwVuOw",
+   "handle": "@0921cokr",
+   "name": "두일공구TV",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:공구"
+  },
+  {
+   "channel_id": "UCdUcjkyZtf-1WJyPPiETF1g",
+   "handle": "@ITSUB",
+   "name": "ITSub잇섭",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCLJVJoj_SeZBs34w6V-etPg",
+   "handle": "@jntechreview",
+   "name": "JN테크리뷰",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCB11SAf7WSN4GrCquKoOHrw",
+   "handle": "@zuyoni1",
+   "name": "주연 ZUYONI",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UC_0oo0GPlDUU88ubLDnJkSQ",
+   "handle": "@Underkg",
+   "name": "UNDERkg",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCcZ7McBJAPWYTgTWr60xBmA",
+   "handle": "@real_reviewit",
+   "name": "리뷰it",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UClVd_-HFVUm1KGsXa8FvUFQ",
+   "handle": "@리뷰머신",
+   "name": "리뷰머신",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UC17_4RLogNieDO33smNlcWw",
+   "handle": "@QUASARZONE",
+   "name": "퀘이사존 QUASARZONE",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCFX6adXoyQKxft933NB3rmA",
+   "handle": "@techmong",
+   "name": "테크몽 Techmong",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCvlSrxnx0enAAquKAg6yy_w",
+   "handle": "@nosearch_official",
+   "name": "노써치",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCNCvmV0bGnirolBG0snGmwQ",
+   "handle": "@리뷰추천",
+   "name": "리뷰하는 펭귄 '리펭'",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCYtXIByqx4zRUh3tcAN_6dg",
+   "handle": "@hic_studio",
+   "name": "힉스 HICS",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCJTmYzrlVk_GpnwJH5wYNwQ",
+   "handle": "@MR엠알",
+   "name": "MR엠알",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UChujA7UWSFYp-ytM0n-ODoA",
+   "handle": "@에이트",
+   "name": "에이트 ATE",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UChEiBMuWunPDTvqSDl7WS2A",
+   "handle": "@딥워크",
+   "name": "딥워크",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCDG-lgAX63_-2bOdPdYvjyg",
+   "handle": "@OHDESK",
+   "name": "오늘의 데스크",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCcK_QOebzK-YaDfL7WJyyeg",
+   "handle": "@REVIEWCAT101",
+   "name": "리뷰냥이",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UChLqHuZV0PENIBYxDgXyPLQ",
+   "handle": "@vancouverkr",
+   "name": "밴쿠버",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCXfFPHbEIw-LlxBQx7JSQsQ",
+   "handle": "@haeyongtv",
+   "name": "해용 HAEYONG",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCtzYIHUlZbT1d4v3U-uIyEQ",
+   "handle": "@gameyonge",
+   "name": "게임장비리뷰 겜용이",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCmSATnvpjE9gPCPNgwcpuFA",
+   "handle": "@minspap",
+   "name": "민이 아빠",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCXLNzzuHywIFGIQ5R9pV3Jg",
+   "handle": "@dein.studio",
+   "name": "데스크테리어 인사이트_데스크 셋업 한번에 하기",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCyRHT7LjnehQf2lCFmXlLyg",
+   "handle": "@so_ong_space",
+   "name": "소옹",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCi0WzLDToE2axxYG8fr5l5g",
+   "handle": "@Annmir_channel",
+   "name": "안미르 Annmir",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UC_HPMFP3FgIMv-wNwo5tx2w",
+   "handle": "@choechoi_desk",
+   "name": "최초이",
+   "group": "데스크테리어",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:데스크테리어"
+  },
+  {
+   "channel_id": "UCNNUerSz8wguazjmcklZR1g",
+   "handle": "@SeungupKBD",
+   "name": "승업키보드 SeungupKBD",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCJiv3w22pf4Cgpwxo70MbhQ",
+   "handle": "@eyejoker7",
+   "name": "눈쟁이",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UC7sx1RF3mOdOaQdf7eWP8aA",
+   "handle": "@DBOKEY",
+   "name": "드보키 DBOKEY",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCu90S1_4r14uHiYa30X3nsg",
+   "handle": "@심플Simple",
+   "name": "심플 Simple",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCapFukcEW7i01t4VpUY1Kxg",
+   "handle": "@김정달",
+   "name": "김정달",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCmn62IlPzoxj4ZpwSF1Mdqg",
+   "handle": "@일타쿠",
+   "name": "일타쿠",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCbuks6fmwRefCTGg9aNwgeQ",
+   "handle": "@KkukTV",
+   "name": "꾹TV(Kkuk TV)",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCb4bVA5kBfTsZCLaN9iJqjQ",
+   "handle": "@데프콘TV",
+   "name": "데프콘TV",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCjv6o3MGUcjmRgu-zcUDrnA",
+   "handle": "@bookchi",
+   "name": "북치 bookchi",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCT0DSCv6L6MCPFdoUYImofw",
+   "handle": "@Yettung",
+   "name": "예뚱",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCnaBRrLa96ImY8uUpnZR8Mg",
+   "handle": "@ONRI_key",
+   "name": "온리",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:커스텀키보드"
+  },
+  {
+   "channel_id": "UCiTGSmGgJtKTcjEvDk_zRhw",
+   "handle": "@gwigom",
+   "name": "귀곰",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCjSIS1p65U2Q__QY0cSiMPQ",
+   "handle": "@daum0525",
+   "name": "서영홈테크",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCXTqmMN0BuIVhk6v2BQlGoQ",
+   "handle": "@JANGPS",
+   "name": "장박사의 구매중독",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UC9_XV9JqLFyak_Cp49sim3A",
+   "handle": "@detesetup",
+   "name": "데테Desksetup",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCrwNJeDnl6bBQ96CJrdw3Aw",
+   "handle": "@성대리라이프",
+   "name": "성대리 라이프",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCAIFnhzlL6m_j_NowSHnD4Q",
+   "handle": "@지하시간",
+   "name": "지하시간",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UC3bpSCEcyeR3G_eip8Wpb1g",
+   "handle": "@양품생활",
+   "name": "양품생활",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCptluLxns9LnEl3bfTr0AnQ",
+   "handle": "@hejdoo",
+   "name": "헤이두 Hejdoo",
+   "group": "생활테크",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활테크"
+  },
+  {
+   "channel_id": "UCgH3IRiphKNI00X9okIb9Uw",
+   "handle": "@KEYNORI",
+   "name": "키노리",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCr6deoUPd2sh7mafAk5xWDQ",
+   "handle": "@intaech",
+   "name": "인태크 INTAECH",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCiL2i07_ygeNuilxIf_WtTA",
+   "handle": "@yeoube_on",
+   "name": "여우비온 yeoube_on",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UC61rXYYq3ySbmkAA3vnhrXA",
+   "handle": "@MRIacademy-w6v",
+   "name": "이무리",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCV4hLRp8mYdLE9DC4nVr4EQ",
+   "handle": "@JINIBBUNG",
+   "name": "지니뿡 JINIBBUNG",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCOKadeUCCqSgZGkmAzwHWIA",
+   "handle": "@goods_goods",
+   "name": "체험판 굿즈",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCvRYjzXoOZe9HqcyDGQb29Q",
+   "handle": "@툴체크_toolcheck",
+   "name": "툴체크",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCWoPWoSbdt9zP8Ztarpqbcg",
+   "handle": "@UBORATV",
+   "name": "유보라TV",
+   "group": "기타",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCi9dzt39TA4Pka9vbbOG4Xw",
+   "handle": "@reviewnik",
+   "name": "reviewnik 리뷰닉",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCpkBBpkN21onPVYf1rT2WJA",
+   "handle": "@TV-iy4sl",
+   "name": "레드미라쥬 TV",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCuT1Ur9MyqO2jIHfImn5hJg",
+   "handle": "@minjoii",
+   "name": "밍곰데스크ㅣ기계식 키보드 & 직장인 꿀템",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCWhyy2WQ_hA_5f3b4r1BBdQ",
+   "handle": "@DevKeyASMR",
+   "name": "데브키 DevKey ASMR",
+   "group": "커스텀키보드",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCDaN3THTSJO8bKX4Dek3qXA",
+   "handle": "@동네형R",
+   "name": "동네형",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCijilS8mhYS-EiPr5Vi8Fnw",
+   "handle": "@09choice-공구초이스",
+   "name": "공구초이스",
+   "group": "공구",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UCJKZoVf3RIMfFffjdseqdEg",
+   "handle": "@the-edit",
+   "name": "디에디트 THE EDIT",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UChXOKeqCxhM3AjyNb7rAAOw",
+   "handle": "@LiveREX1",
+   "name": "라이브렉스 LiveREX",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "ledger-top"
+  },
+  {
+   "channel_id": "UC20GZMPSdAXXOF8hYzYPVPA",
+   "handle": "@BoschpowertoolsKR",
+   "name": "보쉬 전동공구",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UCHBVSozlqCimG9hV5m1x2lQ",
+   "handle": "@STANLEYKOREA",
+   "name": "스탠리 공구 STANLEY Tools Korea",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UCOrE-P2gXzll-lTt5XMk3Jw",
+   "handle": "@kangsam_hardware",
+   "name": "강쌤철물",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UC8K1RTA3W5Z3defmttWtA2Q",
+   "handle": "@todaystool",
+   "name": "오툴(오늘의툴)",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UC1cPpe4SaAmNYf1pfAC7Rng",
+   "handle": "@juantool",
+   "name": "주안공구",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 무료나눔"
+  },
+  {
+   "channel_id": "UCZ00snNACvFqNJ1ZZ3ug4zQ",
+   "handle": "@walteritreview",
+   "name": "월터",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:데스크테리어 이벤트"
+  },
+  {
+   "channel_id": "UCAKEZKQcqGX-QwCRIZXcilA",
+   "handle": "@baroon_key",
+   "name": "바룬 Baroon",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:데스크테리어 이벤트"
+  },
+  {
+   "channel_id": "UCJYUHKnWxFJch3Euwm6j_Gg",
+   "handle": "@hansutips",
+   "name": "생활한수 Lifetips",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:아이티 기기 이벤트"
+  },
+  {
+   "channel_id": "UC-Pn1i_ot4qmG4l7wMZPvyw",
+   "handle": "@d_obby",
+   "name": "도현",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UC1c20pCtUxaKkyVKOFRegxQ",
+   "handle": "@마인드피씨-e4z",
+   "name": "마인드피씨",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCVaMx_HpQ9r--up_c8O3yCQ",
+   "handle": "@wowpc",
+   "name": "와우피씨",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCUmBD2VaKuF7SaO7bxoSVxw",
+   "handle": "@ohyungicom",
+   "name": "오윤기컴퓨터",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCFfbeVgS66iCuzeArxTYhzw",
+   "handle": "@pltechkorea",
+   "name": "피엘테크",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCD6KiBEf5D9LqG_pmFqdThg",
+   "handle": "@lewonrecord",
+   "name": "Lewon",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCUXYT0CqvBx1ZysmxSW7EDQ",
+   "handle": "@rhdgurwns8535",
+   "name": "공혁준 RHDGURWNS",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UC-VaPkK20Os2kmS3jqgHo9g",
+   "handle": "@ggoggoma_rei",
+   "name": "꼬꼬마레이",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCj_7bJG8XnXlzDkinv8Z-yw",
+   "handle": "@samdungbanggusuk",
+   "name": "삼둥이네 키린이💕",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCL5-l8hgbCr77VhRIyCUkng",
+   "handle": "@to.purpleolive",
+   "name": "퍼플올리브 - Purple Olive",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCZkBNM9w-OA5Gha33FC-NqQ",
+   "handle": "@SikTak2",
+   "name": "식탁이",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCqZtqT5GtmQCZwQxuHW6YHQ",
+   "handle": "@공구서당배도령",
+   "name": "공구서당 배도령",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구함 나눔"
+  },
+  {
+   "channel_id": "UCeDtmi3hyw4oMoshGHudjtQ",
+   "handle": "@역습YEOKSEUP",
+   "name": "역습 YEOKSEUP",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:커스텀 키보드 이벤트"
+  },
+  {
+   "channel_id": "UCQgu0whGhuJ2Hr8u6htgxxw",
+   "handle": "@성시훈유튜브",
+   "name": "성시훈 유튜브",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:커스텀 키보드 이벤트"
+  },
+  {
+   "channel_id": "UCZaGJmXVnQaS4OiSXNPBWOw",
+   "handle": "@ITISHAILEY",
+   "name": "헤일리 IT IS HAILEY",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:커스텀 키보드 이벤트"
+  },
+  {
+   "channel_id": "UCznduEvnjcVsnYXUw8QK6YQ",
+   "handle": "@jesonjepo",
+   "name": "제이손",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCDjXTf_8lblzGNgtueDEhWg",
+   "handle": "@itschool5838",
+   "name": "IT School",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCHCSIpgiB0Q5B8lOJLi7VQQ",
+   "handle": "@humoresque4K",
+   "name": "블루별",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCsRut477jiZUqkAOClFW3nA",
+   "handle": "@ReNewAllPC",
+   "name": "리뉴올PC",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UC75nkVGVnnapAD9Sc8VQnlA",
+   "handle": "@sayadna",
+   "name": "사야되나? - IT도 패션이다",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCbkcrycHA6yGu1zBryoPP-A",
+   "handle": "@IT-ty3fe",
+   "name": "IT팟리뷰&나눔",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCDdrgjbfW1MsvWB5kt1YfuQ",
+   "handle": "@it리뷰어",
+   "name": "it 리뷰어",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCx42bXXLTzZA6W9rujqY4pQ",
+   "handle": "@diyrecording8422",
+   "name": "Diy Recording",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCgjoHgnvmiHZO4mw96R10rQ",
+   "handle": "@songsel",
+   "name": "송세라",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UCyLhg6SCmE0SpJlnm3URD7g",
+   "handle": "@bang200500",
+   "name": "저스티스",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UC-TEmWs3fT9QOxQl_Ck3fjw",
+   "handle": "@cocobarogo",
+   "name": "코코바로",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UCRP7nSOkDUg0P2e-izyCvhQ",
+   "handle": "@N09",
+   "name": "N09엔공구",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UCldqYVV4vBjVlWnHhCiiLoA",
+   "handle": "@behappy_harry_p",
+   "name": "About Harry's Something",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UCkJ2Tg7HyOp5a__SZoo5F1Q",
+   "handle": "@Becoming.Me_nelna",
+   "name": "나되는중",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:데스크테리어 이벤트"
+  },
+  {
+   "channel_id": "UCkGoX8F1objybdpsadlDF6w",
+   "handle": "@HSKH_official",
+   "name": "(주)행사기획 HSKH",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:데스크테리어 이벤트"
+  },
+  {
+   "channel_id": "UC9aktiWNGpSJKLshflga5yw",
+   "handle": "@왓구홍길동",
+   "name": "왓구홍길동",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCb-6tixb-zBxfjCNZLb7ycA",
+   "handle": "@CoitcomTV",
+   "name": "코잇컴TV",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCjA4eHxZFrHRBdevF1F5-4w",
+   "handle": "@키덕일상",
+   "name": "키덕일상",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCUZASQYXIWW38C6ZH5KI3Kw",
+   "handle": "@휘_hwi-m4c",
+   "name": "키린이 휘 Cecilia",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UC-784-Sn2xQHsySaIDobm1g",
+   "handle": "@honnyang",
+   "name": "혼냥 honnyang",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:키보드 나눔"
+  },
+  {
+   "channel_id": "UCcEt4LEwnojjdDz5ESHUvyQ",
+   "handle": "@타이핑고래",
+   "name": "타이핑고래의 키보드윤활공방",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:커스텀 키보드 이벤트"
+  },
+  {
+   "channel_id": "UCgVdUZ12viRZKFOJJsryRWA",
+   "handle": "@mincom78",
+   "name": "민컴78",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCVf4EBE3yCbHG3C3Gk0g4Xw",
+   "handle": "@Law_com",
+   "name": "전변컴",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCaroky4jQVQmZ32CuK-7NBQ",
+   "handle": "@RedKanthal",
+   "name": "Red Kanthal",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCyp7zok6QzT_HqWppU59wSw",
+   "handle": "@samsung_store",
+   "name": "삼성스토어",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UCHS5FpTND7pa5-L3EKQWbww",
+   "handle": "@gomja_tv",
+   "name": "Gomja 곰자TV",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UCCqGYIO6wJW6dfJx9HRwNkQ",
+   "handle": "@lifelifeday",
+   "name": "라이프라이프",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 이벤트"
+  },
+  {
+   "channel_id": "UCEHHYTqA1O1S8byjF2gn_Dw",
+   "handle": "@보통캠퍼",
+   "name": "보통캠퍼 - 쉽고 편안한 보통캠핑",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UC24sDROiLwVx-8_6TspZI8w",
+   "handle": "@무카캠핑",
+   "name": "무카캠핑 mukacamping",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UCGKlnxp1Czr9yBowETipdLg",
+   "handle": "@오를랭가이드",
+   "name": "오를랭 가이드 : 떠먹여주는 등산 정보",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UCvKOzen_b34jahbBm95gRzA",
+   "handle": "@bellenuithomm",
+   "name": "벨누이뜨",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UCTSs2gvSKmbJ3sEJPxbsNHQ",
+   "handle": "@의놈들",
+   "name": "의놈들 캠핑",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UC4VoaWbC9pYxGCawDknpSXQ",
+   "handle": "@RYUCAMP",
+   "name": "RYUCAMP",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UCvAewWPqooIUgQUsjhTmUVw",
+   "handle": "@kimsookTV",
+   "name": "김숙티비kimsookTV",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UC0Q4nM1HKR1rWNk9-LCaa4w",
+   "handle": "@chmttv",
+   "name": "마운틴TV MOUNTAIN TV",
+   "group": "캠핑",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UCV77qil5hUvWrMGgWaZa5Tw",
+   "handle": "@아정당",
+   "name": "아정당",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UC9XacL7FMv3iLnwiJbb-YBw",
+   "handle": "@1분후기-review",
+   "name": "1분후기",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UCYlHKws0GeBWg9JSSKDFZcw",
+   "handle": "@GONI_tech",
+   "name": "고니TV",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UCF69L-IicxAbMZij-sWtRjw",
+   "handle": "@PICKPLAY-n6b",
+   "name": "픽플레이",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UC6m7OmX2aPfghmuPG4fuPug",
+   "handle": "@gj10000lab",
+   "name": "가전만랩",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UC5aNQ65ADb02zEJxzb_zmYQ",
+   "handle": "@GJJB.review",
+   "name": "가전주부",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UCkzvgqBmtbYv7SDvlqEkiUQ",
+   "handle": "@알려줘-n4k",
+   "name": "그냥 알려줘",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UCvx_b7m-vBEhTcIWquu8ztA",
+   "handle": "@honeyreview",
+   "name": "꿀맛리뷰",
+   "group": "생활가전",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:생활가전"
+  },
+  {
+   "channel_id": "UCfbE1fohF465CnP5NtN6fXg",
+   "handle": "@curioushagi",
+   "name": "궁금하기 CuriousHagi",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCyy9goOjK3ZfBrd-dKpaj2w",
+   "handle": "@why_buy",
+   "name": "와이바이(WhyBuy)",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCYEOw7z1RP4LkSy6uroVWdw",
+   "handle": "@발품파는남자",
+   "name": "발품파는남자",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCQVLCNu1nju-qwWHkh2X0kQ",
+   "handle": "@beuniverse",
+   "name": "벨라의 우주 Bella",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCBUoKpU1bOdRsdpsMwwCG0g",
+   "handle": "@oliveyounglive",
+   "name": "올영라이브",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UC1kH-VYlqReIIo5rYQ6IoEA",
+   "handle": "@B-NOTE",
+   "name": "B-NOTE 비노트",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UC_pjuSgLRvGFAsita_Dvsiw",
+   "handle": "@gonago",
+   "name": "고나고",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCm9BsxXLmKwo-Mjsg6ZRohQ",
+   "handle": "@ddongcan",
+   "name": "기똥찬 똥찬 Amazing ddongchan",
+   "group": "모바일",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:모바일"
+  },
+  {
+   "channel_id": "UCMYJw-gH6-_LNQzhqfYgDbg",
+   "handle": "@BullsLab",
+   "name": "뻘짓연구소",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCc4yvfs1yViayEd4_HU1_Dw",
+   "handle": "@official_computerspace",
+   "name": "컴퓨터공간",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UC9zbVgFe4tFhElBrigpNVdQ",
+   "handle": "@벡스컴",
+   "name": "벡스컴",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCtXUm3ABtdm_oK2LZ-Xcnhw",
+   "handle": "@minteger",
+   "name": "민티저",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCwtZFjYTZAy0m4G8bDEZ7mA",
+   "handle": "@추천하는남자",
+   "name": "추천하는남자",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCyoqIWgyiQmxYiNP_l7KlyQ",
+   "handle": "@scare_crow_",
+   "name": "허수아비(scarecrow)",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCZTMQrIC619JO9FAdJZhP7A",
+   "handle": "@SITO-q5l",
+   "name": "김시토",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCjD3m7Xa9rpkvWUQpSqK2Dw",
+   "handle": "@52pc",
+   "name": "대전조립컴 52PC",
+   "group": "PC조립",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCfhGg1ZQ5W44nWx4WRhneRw",
+   "handle": "@gizmo_ch",
+   "name": "기즈모 gizmo",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCDrUfc2phBnLWrwRwkIKRwQ",
+   "handle": "@공돌이파파",
+   "name": "공돌이파파",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCk3bmbMO_M8qrpCFHTU__AA",
+   "handle": "@Producerdk",
+   "name": "Producer dk",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCgjFeykRknkMhv8X2iA-Tug",
+   "handle": "@ZAYN_KIMM",
+   "name": "제인킴",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCAtwlPw7NFwpJ4FL70hpwtg",
+   "handle": "@100k-smyp",
+   "name": "십만양품",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCqWBDPCLCgMMDo47dAHyihw",
+   "handle": "@0dibi",
+   "name": "영디비 0DiBi",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCCtsMsS5hRl0EaRoib2K_Qg",
+   "handle": "@woose4175",
+   "name": "우쓰의 홈레코딩 [WOOSE]",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UChUBnGiSD7mPiWW3u891CeQ",
+   "handle": "@songcalledsoop",
+   "name": "음향감독 이숲",
+   "group": "음향",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCVIZWeFmvOhCjJy4tZqertw",
+   "handle": "@matepostit",
+   "name": "최마태의 POST IT",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCBUnonTLpvgYcL5X0IeOn4g",
+   "handle": "@Review_Man",
+   "name": "리뷰남 창수 Review Man",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCPQfJ-VnnDEi33FlKtC25Hw",
+   "handle": "@WOOTSHOT",
+   "name": "우티쇼트",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCXfEFzNvjgtUXzqpMXveiNA",
+   "handle": "@Gilsu",
+   "name": "오길수 Gilsu",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCtJljkRaaSfg6C9TXzMUiKg",
+   "handle": "@grey_85",
+   "name": "그레이 스튜디오",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UC4ViN0nKFR48bHzKIpzF1JA",
+   "handle": "@latestcamera",
+   "name": "요즘카메라",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCd5CdYxogKBwvv1xyuxhvZA",
+   "handle": "@mocar_official",
+   "name": "김한용의 MOCAR",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCUl7oLla0tJwYBboYdoqR9A",
+   "handle": "@daddyomade",
+   "name": "대디오 daddyo",
+   "group": "카메라",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:카메라"
+  },
+  {
+   "channel_id": "UCpQMjafQHahxW_ZyUu-eVrw",
+   "handle": "@zzlnl",
+   "name": "찌니ZZINI",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCTVFwnq2dziIqK14gUcYyqQ",
+   "handle": "@문구대장정",
+   "name": "문구대장정",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCqFKYPUypreHlPFvXI3rujw",
+   "handle": "@NotchReview",
+   "name": "리뷰남 노치",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCjj0MzTW4aVRN68qvTuR3zQ",
+   "handle": "@mingkki_log",
+   "name": "밍끼록 mingkki_log",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCSLbd-2R06iv0VtChxERhDA",
+   "handle": "@ITs_okay_vv",
+   "name": "IT's okay 잇츠 오케이",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCevC5YvIMxImJrMvlJEaArA",
+   "handle": "@고요한데스크",
+   "name": "고요한 데스크 (Goyohan Desk)",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UC_CKc1DRrnDpu7I7FSi-BOg",
+   "handle": "@banggideok",
+   "name": "방기덕",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UCSgkM_1wT39Ma6WQunucs5w",
+   "handle": "@bum_g",
+   "name": "범지 Bum G",
+   "group": "문구데스크",
+   "subs": "",
+   "auto": false,
+   "added": "2026-12-29",
+   "via": "discover:문구데스크"
+  },
+  {
+   "channel_id": "UC2BD2xFDxPh4BlP9vNlrCzQ",
+   "handle": "@터프한공구",
+   "name": "터프한공구",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 이벤트"
+  },
+  {
+   "channel_id": "UCZWrXNs4NIl0-V6nfLpXttA",
+   "handle": "@소판돈자전거",
+   "name": "소판돈자전거",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구 무료나눔"
+  },
+  {
+   "channel_id": "UCDHgdvvp6tHNcl3kNV4YPqQ",
+   "handle": "@김타치",
+   "name": "김타치",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:데스크테리어 이벤트"
+  },
+  {
+   "channel_id": "UCTwHRpeuF5uPcjfqJzMseJA",
+   "handle": "@daejeonseogu",
+   "name": "대전서구",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCj_mlLoPtvkft8xhSZNZUNg",
+   "handle": "@myc-h1y",
+   "name": "W사건파일",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:모니터 나눔"
+  },
+  {
+   "channel_id": "UCMZQSW_pRmoi5vJk9S9-FlQ",
+   "handle": "@SINBOXTV",
+   "name": "신박TV / SINBOXTV",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:공구함 나눔"
+  },
+  {
+   "channel_id": "UC-NCnfxdAwke4hYdLEEuJfg",
+   "handle": "@KOFST_official",
+   "name": "한국과학기술단체총연합회",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:IT 기기 나눔"
+  },
+  {
+   "channel_id": "UCKmtW8Gfwnyf-B4ap24l96g",
+   "handle": "@electro_profiler",
+   "name": "일렉트로 프로파일러",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCp3BSINVC7Ggj4kChEUiy7Q",
+   "handle": "@lguplus",
+   "name": "LG유플러스 (LG Uplus)",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCOAesn82xnwtinrhvW3n26w",
+   "handle": "@ydpnews",
+   "name": "영등포TV",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCu9BCtGIEr73LXZsKmoujKw",
+   "handle": "@bokyemtv",
+   "name": "보겸TV",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UC7U5FJSpS0-oKsuFU8u6N_A",
+   "handle": "@dugeuntoon",
+   "name": "두근이 영상툰",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCskR_G_OmoI7zJZ7WAi3fqw",
+   "handle": "@gajeontop",
+   "name": "탑가전",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCbTF7RNzhpgEMMb6bxXAB_A",
+   "handle": "@goodgoodgood39",
+   "name": "의리티비",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UC_VmKYx6u3SzPKE1lNXd4Kw",
+   "handle": "@bottle_min",
+   "name": "병피디",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:가전 나눔"
+  },
+  {
+   "channel_id": "UCQy5dSSQy6xEpbhn46kkaKA",
+   "handle": "@일리없다",
+   "name": "일리없다",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:기계식 키보드 나눔"
+  },
+  {
+   "channel_id": "UC4wq-6YbhUjRB-tTJTsbnng",
+   "handle": "@똥찬이-s7b",
+   "name": "똥찬이",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:기계식 키보드 나눔"
+  },
+  {
+   "channel_id": "UC_dlotcyv1GkuzLIC_nDqPg",
+   "handle": "@무료나눔유튜브",
+   "name": "무료나눔유튜브",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:기계식 키보드 나눔"
+  },
+  {
+   "channel_id": "UCXTd_NJldy8tkixXPlXbEfw",
+   "handle": "@Manjang814",
+   "name": "만장 Manjang",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:기계식 키보드 나눔"
+  },
+  {
+   "channel_id": "UCAntIwTWrc0h1Q-ThRtbSZA",
+   "handle": "@보라돌이-k7c",
+   "name": "보라돌이",
+   "group": "자동수집",
+   "auto": true,
+   "added": "2026-12-29",
+   "via": "youtube_search:기계식 키보드 나눔"
+  }
+ ]
+}
