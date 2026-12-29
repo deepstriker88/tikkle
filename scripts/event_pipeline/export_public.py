@@ -131,13 +131,38 @@ def _fmt_odds(odds: float) -> str:
     return "~1:" + f"{odds:.1f}".rstrip("0").rstrip(".")
 
 
+def _pick_title_stat(item: dict, ukey: str, rows: list) -> dict | None:
+    """제목 기반 통계 폴백 — 같은 이벤트임이 확인될 때만. 동명 타 이벤트 경쟁률 혼입 금지.
+
+    * 통계 행에 비어 있지 않은 url_key 가 있고 이벤트 url_key 와 다르면 다른 이벤트 → 폴백 금지.
+    * 같은 agency(norm) + 같은 platform 이 기록된 행만 허용(구버전 행처럼 불명이면 보수적으로 제외).
+    """
+    item_org = cm.norm_org(item.get("agency") or "")
+    item_plat = item.get("platform") or ""
+    for st in rows or []:
+        st_key = (st.get("url_key") or "").strip()
+        if st_key and st_key != ukey:
+            continue
+        if not item_org or (st.get("agency_norm") or "") != item_org:
+            continue
+        if not item_plat or (st.get("platform") or "") != item_plat:
+            continue
+        return st
+    return None
+
+
 def enrich_competition(item: dict, by_key: dict, by_title: dict) -> None:
     """관측 경쟁률(공개 댓글 수 ÷ 당첨 인원) — HTTP로 확인된 값만. 없으면 필드 null(추정 금지)."""
     item["participants"] = None
     item["competition"] = None
     item["competition_source"] = None
     ukey = cm.url_key(item.get("official_url") or "") or ""
-    st = by_key.get(ukey) or by_title.get(cm.norm_title(item.get("title") or ""))
+    st = by_key.get(ukey) if ukey else None
+    if st is None:
+        rows = by_title.get(cm.norm_title(item.get("title") or "")) or []
+        if isinstance(rows, dict):  # 구 호출부 호환(단일 dict)
+            rows = [rows]
+        st = _pick_title_stat(item, ukey, rows)
     if not st:
         return
     comments = st["comments"]
@@ -165,10 +190,12 @@ def build_items(conn: sqlite3.Connection, today: datetime.date):
     stats_by_key, stats_by_title = {}, {}
     try:
         for sr in conn.execute("SELECT * FROM event_stats").fetchall():
-            if sr["url_key"]:
-                stats_by_key[sr["url_key"]] = sr
-            if sr["title_norm"]:
-                stats_by_title.setdefault(sr["title_norm"], sr)
+            row = {k: sr[k] for k in sr.keys()}
+            if row.get("url_key"):
+                stats_by_key[row["url_key"]] = row
+            if row.get("title_norm"):
+                # 같은 제목 통계가 여러 건일 수 있어 리스트로 보관(첫 행만 남기는 덮어쓰기 방지)
+                stats_by_title.setdefault(row["title_norm"], []).append(row)
     except Exception:
         pass
     pending = []

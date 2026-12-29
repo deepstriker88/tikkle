@@ -789,18 +789,39 @@ def yt_extract_prize(text: str) -> str:
     return ""
 
 
+_YT_DATE_TOK = r"(?:\d{4}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}|\d{1,2}\s*[월/.]\s*\d{1,2}\s*일?)"
+# 기간 범위 구분자 — '~', '부터 ... 까지', '-'(양옆 공백 또는 날짜끝-날짜시작)
+_YT_RANGE_SEP = r"(?:~|∼|〜|–|—|-|부터)\s*(?:까지\s*)?"
+# 기간 문맥이 붙은 범위: '이벤트 기간: 12/20 ~ 12/31', '응모기간 2026.12.20-2026.12.31'
+_YT_RANGE_CTX_RE = re.compile(
+    r"(?:이벤트\s*기간|응모\s*기간|행사\s*기간|접수\s*기간|이벤트\s*종료|마감일?|종료|까지|기간)"
+    r"\s*[:：]?\s*(?:~|-|–)?\s*(" + _YT_DATE_TOK + r")\s*" + _YT_RANGE_SEP + r"(" + _YT_DATE_TOK + r")")
+# 문맥 없이도 날짜 두 개가 범위로 이어진 경우: '12/20 ~ 12/31', '12월 20일부터 12월 31일까지'
+_YT_RANGE_RE = re.compile(
+    r"(" + _YT_DATE_TOK + r")\s*" + _YT_RANGE_SEP + r"(" + _YT_DATE_TOK + r")")
 _YT_DATE_CTX_RE = re.compile(
     r"(?:마감|종료|까지|마감일|마감일자|이벤트\s*기간|이벤트\s*종료)\s*[:：]?\s*(?:~|-|–)?\s*"
-    r"(\d{4}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}|\d{1,2}\s*[월/.]\s*\d{1,2}\s*일?)")
+    r"(" + _YT_DATE_TOK + r")")
 _YT_CUTOFF_WORD_RE = re.compile(r"(?:마감|종료|까지)\s*[:：]?\s*~?\s*(\d{1,2}\s*[월/.]\s*\d{1,2})")
-_YT_TILDE_DATE_RE = re.compile(r"~\s*(\d{4}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}|\d{1,2}\s*[월/.]\s*\d{1,2}\s*일?)")
+_YT_TILDE_DATE_RE = re.compile(r"~\s*(" + _YT_DATE_TOK + r")")
 
 
 def yt_extract_deadline(text: str, today=None) -> str:
-    """마감 문맥(마감·종료·까지·~)이 붙은 날짜만 마감일로 추출(추정값, 없으면 '')."""
+    """마감 문맥(기간 범위·마감·종료·까지·~)이 붙은 날짜만 마감일로 추출(추정값, 없으면 '').
+
+    * '이벤트 기간: 12/20 ~ 12/31' 같은 기간 범위는 시작일이 아니라 종료일(12/31)을 반환한다.
+    * 단일 날짜 문맥(마감: 12/31, ~12/31)은 범위가 없을 때만 사용한다.
+    """
     t = clean(text or "")
     if not t:
         return ""
+    # 1) 기간 범위 우선 → 종료일(group 2)
+    for rx in (_YT_RANGE_CTX_RE, _YT_RANGE_RE):
+        for m in rx.finditer(t):
+            d = parse_date(m.group(2), today)
+            if d:
+                return d
+    # 2) 단일 날짜 문맥
     for rx in (_YT_DATE_CTX_RE, _YT_CUTOFF_WORD_RE, _YT_TILDE_DATE_RE):
         m = rx.search(t)
         if m:
@@ -905,6 +926,8 @@ def parse_youtube_rss(text: str, today, channel_name: str = "", channel_id: str 
             deadline=yt_extract_deadline(body, today), how=_YT_HOW_VIDEO,
             url=f"https://www.youtube.com/watch?v={vid}", channel="유튜브", media_hint="유튜브이벤트",
             note=clean(f"채널 RSS · 게시:{published}"),
+            # 설명란의 참여 조건(구매 후 인증 필수·회원가입 등)을 플래그로 보존 — 본문은 note 로 넘어가지 않는다
+            extra_flags=cm.detect_flags(f"{title} {desc}"),
         ))
     return out
 
@@ -946,6 +969,8 @@ def parse_youtube_posts(text: str, today, channel_name: str = "", channel_id: st
             deadline=yt_extract_deadline(body, today), how=_YT_HOW_POST,
             url=f"https://www.youtube.com/post/{pid}", channel="유튜브", media_hint="유튜브이벤트",
             note=clean(f"채널 게시물 · {pub}"),
+            # 게시물 본문 전체의 참여 조건(유료·구매 인증·회원가입 등)을 플래그로 보존
+            extra_flags=cm.detect_flags(body),
         ))
     return out
 

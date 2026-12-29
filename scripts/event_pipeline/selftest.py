@@ -476,6 +476,191 @@ def test_accuracy_sanitize():
     print("ok accuracy sanitize + guard")
 
 
+def test_codex_pr1_review_6_regressions():
+    """PR #1 Codex 리뷰 6건(P1 1 · P2 5) 회귀 테스트 — 각 지적의 재현 케이스를 고정한다."""
+    import parsers
+    import build_public_site as bps
+    today = datetime.date(2026, 12, 29)
+
+    # ── #1 [P1] build_public_site.validate_out_dir: 레이더(data/radar.json · rss_radar.xml)의
+    #          허용 기관명(한국공항공사)이 agency/title/prize 에 있으면 전체 빌드가 실패하던 버그
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        ev = {"id": "evt_radar_kac", "platform": "survey", "agency": "한국공항공사",
+              "title": "겨울맞이 커피 기프티콘 이벤트", "prize": "아메리카노 기프티콘",
+              "winner_count": 10, "deadline": "2026-12-30", "d_day": 0,
+              "announcement_date": None, "announcement_channel": "기관 공지·이메일",
+              "method_summary": "설문 참여", "is_over_50k": False, "requires_login": False,
+              "requires_tag": False, "requires_story": False, "requires_fee": False,
+              "region_limit": None, "official_url": "https://example.com/event/1",
+              "updated_at": "2026-12-29T09:00:00+09:00", "participants": None,
+              "competition": None, "competition_source": None}
+        src = td / "events.json"
+        src.write_text(json.dumps([ev], ensure_ascii=False), encoding="utf-8")
+        out = td / "site"
+        res = bps.build(source=src, out_dir=out, deny_path=bps.DENYLIST_PATH, min_events=1)
+        assert res["ok"] is True and res["total"] == 1, res
+        radar = json.loads((out / "data" / "radar.json").read_text(encoding="utf-8"))
+        assert radar["count"] == 1 and radar["items"][0]["agency"] == "한국공항공사", radar["count"]
+        assert "한국공항공사" in (out / "rss_radar.xml").read_text(encoding="utf-8")
+        # 레이더라도 agency/title/prize 밖(예: method_summary)의 org 용어는 여전히 차단
+        ev2 = dict(ev, method_summary="한국공항공사 설문 참여")
+        src2 = td / "events2.json"
+        src2.write_text(json.dumps([ev2], ensure_ascii=False), encoding="utf-8")
+        try:
+            bps.build(source=src2, out_dir=td / "site2", deny_path=bps.DENYLIST_PATH, min_events=1)
+            raise AssertionError("radar org 필드 제한이 동작하지 않음")
+        except AssertionError as e:
+            assert "검증 실패" in str(e) or "radar org" in str(e), str(e)
+    print("ok codex#1 radar validation")
+
+    # ── #2 [P2] 기간 범위(12/20 ~ 12/31)는 시작일이 아니라 종료일을 마감일로
+    assert parsers.yt_extract_deadline("이벤트 기간: 12/20 ~ 12/31", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("이벤트 기간: 2026.12.20 ~ 2026.12.31", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("응모 기간 12월 20일부터 12월 31일까지", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("12/20 - 12/31 댓글 이벤트", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("2026-12-20 ~ 2027-01-05 댓글 이벤트", today) == "2027-01-05"
+    # 단일 날짜 문맥은 범위가 없을 때만 사용
+    assert parsers.yt_extract_deadline("마감: 12/31", today) == "2026-12-31"
+    assert parsers.yt_extract_deadline("~1/2 까지 댓글", today) == "2027-01-02"
+    print("ok codex#2 deadline range")
+
+    # ── #3 [P2] 미래 당첨 안내 문구(당첨자 발표: 1/2 · 당첨 인원: 10명 · 추첨을 통해)는 통과,
+    #          실제 결과 발표 완료만 제외
+    active_body = ("구독자 이벤트 진행 중입니다\n커피 기프티콘 증정\n마감: 12/31\n"
+                   "당첨자 발표: 1/2\n당첨 인원: 10명\n추첨을 통해 10명에게 지급\n당첨자 발표일: 1/2")
+    assert not cm.YT_WINNER_RE.search(active_body), cm.YT_WINNER_RE.search(active_body)
+    assert not cm.YT_NOISE_RE.search(active_body[:200]), cm.YT_NOISE_RE.search(active_body[:200])
+    assert cm.youtube_event_reason("구독자 이벤트 진행 중입니다") is None
+    for done in ("당첨자 발표 완료", "당첨자 명단 공개", "당첨되신 분들 축하드립니다",
+                 "축하합니다! 당첨자", "추첨 결과 안내", "결과 발표 영상"):
+        assert cm.YT_WINNER_RE.search(done), done
+    pdata = {"contents": {"postThreadRenderer": {"post": {"backstagePostRenderer": {
+        "postId": "UgkxFUTURE12", "publishedTimeText": {"runs": [{"text": "1일 전"}]},
+        "contentText": {"runs": [{"text": "안녕하세요\n🎁 구독자 이벤트 진행 중입니다\n커피 기프티콘 증정\n"
+                                          "마감: 12/31\n당첨자 발표: 1/2\n당첨 인원: 10명\n추첨을 통해 10명에게"}]}}}}}}
+    phtml = "<html><script>var ytInitialData = " + json.dumps(pdata, ensure_ascii=False) + ";</script></html>"
+    ps = parsers.parse_youtube_posts(phtml, today, "테스트채널")
+    assert len(ps) == 1, ps
+    assert ps[0]["deadline"] == "2026-12-31", ps[0]["deadline"]
+    print("ok codex#3 winner announcement")
+
+    # ── #4 [P2] 동명 제목 타 이벤트 경쟁률 혼입 금지(동일 agency+platform 만 제목 폴백 허용)
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn = col.connect(td / "stats.db")
+        now = cm.now_kst().isoformat(timespec="seconds")
+
+        def put_stat(stat_key, url_key, title, comments, winners, odds, agency, platform):
+            conn.execute(
+                """INSERT INTO event_stats(stat_key,url_key,title_norm,comments,winners,odds,source,updated_at,
+                                           agency_norm,platform) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (stat_key, url_key, cm.norm_title(title), comments, winners, odds, "집계", now,
+                 cm.norm_org(agency), platform))
+            conn.commit()
+
+        def load_stats():
+            by_key, by_title = {}, {}
+            for sr in conn.execute("SELECT * FROM event_stats").fetchall():
+                row = {k: sr[k] for k in sr.keys()}
+                if row.get("url_key"):
+                    by_key[row["url_key"]] = row
+                if row.get("title_norm"):
+                    by_title.setdefault(row["title_norm"], []).append(row)
+            return by_key, by_title
+
+        put_stat("ig:AAAA", "ig:AAAA", "댓글 이벤트", 300, 10, 30.0, "기관A", "instagram")
+        bk, bt = load_stats()
+        # 다른 기관·다른 url_key 같은 제목 → null 유지
+        it_b = {"platform": "instagram", "agency": "기관B", "title": "댓글 이벤트",
+                "official_url": "https://www.instagram.com/p/BBBB/", "winner_count": 5}
+        ep.enrich_competition(it_b, bk, bt)
+        assert it_b["participants"] is None and it_b["competition"] is None, it_b
+        # 같은 기관·같은 platform 이라도 url_key 가 다르면 다른 이벤트 → 폴백 금지
+        it_c = {"platform": "instagram", "agency": "기관A", "title": "댓글 이벤트",
+                "official_url": "https://www.instagram.com/p/CCCC/", "winner_count": 5}
+        ep.enrich_competition(it_c, bk, bt)
+        assert it_c["participants"] is None and it_c["competition"] is None, it_c
+        # url_key 일치(같은 이벤트)는 기존대로 매칭
+        it_a = {"platform": "instagram", "agency": "기관A", "title": "댓글 이벤트",
+                "official_url": "https://www.instagram.com/p/AAAA/", "winner_count": 5}
+        ep.enrich_competition(it_a, bk, bt)
+        assert it_a["participants"] == 300 and it_a["competition"] == "~1:30", it_a
+        # url_key 없는 집계행 + 동일 agency + 동일 platform → 제목 폴백 허용
+        put_stat("t:동명", None, "동명 이벤트", 60, 3, 20.0, "기관A", "instagram")
+        bk, bt = load_stats()
+        it_d = {"platform": "instagram", "agency": "기관A", "title": "동명 이벤트",
+                "official_url": "https://www.instagram.com/p/DDDD/", "winner_count": 3}
+        ep.enrich_competition(it_d, bk, bt)
+        assert it_d["participants"] == 60 and it_d["competition"] == "~1:20", it_d
+        # 같은 제목·같은 기관이라도 platform 이 다르면 불허
+        it_e = {"platform": "youtube", "agency": "기관A", "title": "동명 이벤트",
+                "official_url": "https://www.youtube.com/post/Ugkx111", "winner_count": 3}
+        ep.enrich_competition(it_e, bk, bt)
+        assert it_e["participants"] is None, it_e
+        conn.close()
+    print("ok codex#4 competition stats identity")
+
+    # ── #5 [P2] 자동 발굴 유튜브 채널을 seen_events.db(discovered_channels)에 영속화 → 다음 실행 병합
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        db = td / "seen.db"
+        conn = col.connect(db)
+        jpath = td / "youtube_channels.json"
+        manual_id = "UCmanual00000000000000AA"
+        auto_id = "UCauto000000000000000000"
+        jpath.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": manual_id, "name": "수동채널"}]}, ensure_ascii=False), encoding="utf-8")
+        watch = col.load_youtube_channels(jpath, conn=conn)
+        assert len(watch["doc"]["channels"]) == 1
+        new_ch = {"channel_id": auto_id, "handle": "@autotool", "name": "오토툴"}
+        assert col.add_watch_channel(watch, new_ch, "2026-12-29", "youtube_search:공구", 220) is True
+        assert col.add_watch_channel(watch, new_ch, "2026-12-29", "youtube_search:공구", 220) is False
+        assert col.flush_discovered_channels(conn, watch) == 1
+        assert conn.execute("SELECT COUNT(*) FROM discovered_channels").fetchone()[0] == 1
+        # 다음 실행 시뮬레이션: runner 의 JSON 이 초기 상태여도 DB 에서 복원
+        jpath2 = td / "youtube_channels_fresh.json"
+        jpath2.write_text(json.dumps({"version": 1, "channels": []}, ensure_ascii=False), encoding="utf-8")
+        conn2 = col.connect(db)
+        watch2 = col.load_youtube_channels(jpath2, conn=conn2)
+        assert [c["channel_id"] for c in watch2["doc"]["channels"]] == [auto_id]
+        assert watch2["ids"] == {auto_id} and watch2["dirty"] is True
+        # JSON 에 이미 있는 채널은 중복 병합하지 않는다
+        col.save_youtube_channels(jpath, watch)
+        watch3 = col.load_youtube_channels(jpath, conn=conn2)
+        ids3 = [c["channel_id"] for c in watch3["doc"]["channels"]]
+        assert sorted(ids3) == sorted([manual_id, auto_id]), ids3
+        conn.close()
+        conn2.close()
+    print("ok codex#5 discovered channels persistence")
+
+    # ── #6 [P2] YouTube RSS 설명·게시물 본문의 유료/구매 조건 플래그 보존
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>테스트채널</title>
+ <entry><id>yt:video:FFFFFFFFFFF</id><yt:videoId>FFFFFFFFFFF</yt:videoId>
+  <title>구독자 이벤트 키보드 증정</title><published>2026-12-28T06:00:00+00:00</published>
+  <media:group><media:description>구매 후 인증 필수. 마감: 12/31</media:description></media:group></entry>
+</feed>"""
+    rs = parsers.parse_youtube_rss(rss, today, "테스트채널")
+    assert len(rs) == 1 and "fee" in rs[0]["extra_flags"], (rs, rs[0].get("extra_flags") if rs else None)
+    assert rs[0]["deadline"] == "2026-12-31", rs[0]["deadline"]
+    rec = col.build_record(rs[0], {"id": "youtube_channels", "name": "youtube_channels"}, today)
+    assert "fee" in rec["flags"], rec["flags"]
+    # 기간 범위 + 미래 당첨 안내가 들어간 설명도 종료일·통과 유지
+    rss2 = rss.replace("구매 후 인증 필수. 마감: 12/31",
+                       "이벤트 기간: 12/20 ~ 12/31\n당첨자 발표: 1/2\n당첨 인원: 10명")
+    rs2 = parsers.parse_youtube_rss(rss2, today, "테스트채널")
+    assert len(rs2) == 1 and rs2[0]["deadline"] == "2026-12-31", rs2
+    pdata = {"contents": {"postThreadRenderer": {"post": {"backstagePostRenderer": {
+        "postId": "UgkxPOST789", "publishedTimeText": {"runs": [{"text": "1일 전"}]},
+        "contentText": {"runs": [{"text": "구독자 이벤트 진행 중입니다\n마우스 증정\n구매 후 인증 필수\n마감: 12/31"}]}}}}}}
+    phtml = "<html><script>var ytInitialData = " + json.dumps(pdata, ensure_ascii=False) + ";</script></html>"
+    ps = parsers.parse_youtube_posts(phtml, today, "테스트채널")
+    assert len(ps) == 1 and "fee" in ps[0]["extra_flags"], ps
+    print("ok codex#6 youtube flags preserved")
+
+
 def main():
     test_url_key()
     test_flags_and_prize()
@@ -490,6 +675,7 @@ def main():
     test_export_clean()
     test_code_separation()
     test_sources_registry()
+    test_codex_pr1_review_6_regressions()
     print("ALL SELFTESTS PASSED")
 
 

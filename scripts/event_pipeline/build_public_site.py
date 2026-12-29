@@ -276,6 +276,7 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
     problems: list[str] = []
     json_files = 0
     rss_items = 0
+    radar_rss_items = 0
     files = []
     for path in sorted(p for p in out_dir.rglob("*") if p.is_file()):
         rel = path.relative_to(out_dir).as_posix()
@@ -296,11 +297,22 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
                 for it in doc:
                     if isinstance(it, dict):
                         problems += [f"{rel}: {it.get('id')}: {h}" for h in deny.item_org_hits(it)]
+            elif isinstance(doc, dict) and isinstance(doc.get("items"), list):
+                # 레이더(data/radar.json) 같은 메타데이터 dict + items 배열:
+                # items 는 이벤트 전용 필드 규칙(agency/title/prize 만 org 용어 허용)으로 검사한다.
+                for it in doc["items"]:
+                    if isinstance(it, dict):
+                        problems += [f"{rel}: {it.get('id')}: {h}" for h in deny.item_org_hits(it)]
+                meta_doc = {k: v for k, v in doc.items() if k != "items"}
+                meta_text = json.dumps(meta_doc, ensure_ascii=False)
+                for w in deny.org_terms:
+                    if w in meta_text:
+                        problems.append(f"{rel}: org:{w}")
             else:
                 for w in deny.org_terms:
                     if w in text:
                         problems.append(f"{rel}: org:{w}")
-        elif path.name == "rss.xml":
+        elif path.name in ("rss.xml", "rss_radar.xml"):
             try:
                 root = ET.fromstring(text)
             except Exception as exc:  # noqa: BLE001
@@ -319,9 +331,12 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
                         if w in el.text:
                             problems.append(f"{rel}: channel/{tag}: org:{w}")
             its = ch.findall("item")
-            rss_items = len(its)
-            if rss_items > rss_limit:
-                problems.append(f"{rel}: items {rss_items} > {rss_limit}")
+            if path.name == "rss.xml":
+                rss_items = len(its)
+            else:
+                radar_rss_items = len(its)
+            if len(its) > rss_limit:
+                problems.append(f"{rel}: items {len(its)} > {rss_limit}")
             for it in its:
                 for tag in ("title", "link", "guid", "category", "pubDate"):
                     el = it.find(tag)
@@ -339,7 +354,8 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
         problems.append(f"json_files={json_files} (expected 8)")
     if problems:
         raise AssertionError("public_site 검증 실패: " + json.dumps(sorted(set(problems))[:30], ensure_ascii=False))
-    return {"files": files, "json_files": json_files, "rss_items": rss_items}
+    return {"files": files, "json_files": json_files, "rss_items": rss_items,
+            "radar_rss_items": radar_rss_items}
 
 
 # ──────────────────────────────────────────────────────────────

@@ -87,12 +87,17 @@ CREATE TABLE IF NOT EXISTS robots (host TEXT PRIMARY KEY, robots_url TEXT, statu
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS event_stats (
   stat_key TEXT PRIMARY KEY, url_key TEXT, title_norm TEXT, comments INTEGER, winners INTEGER,
-  odds REAL, source TEXT, updated_at TEXT
+  odds REAL, source TEXT, updated_at TEXT, agency_norm TEXT, platform TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT, date TEXT,
   sources_ok INTEGER, sources_fail INTEGER, fetched INTEGER, new_count INTEGER, dup_count INTEGER,
   duration_ms INTEGER, details TEXT
+);
+-- 자동 발굴 유튜브 채널 영속 저장소: Scheduled Actions 는 seen_events.db 만 캐시하므로
+-- youtube_channels.json 만으로는 다음 실행에서 휘발된다. 이 테이블을 실행 시작 시 JSON 와치리스트에 병합한다.
+CREATE TABLE IF NOT EXISTS discovered_channels (
+  channel_id TEXT PRIMARY KEY, handle TEXT, name TEXT, group_name TEXT, added TEXT, via TEXT, updated_at TEXT
 );
 """
 
@@ -102,6 +107,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    # 구버전 DB 마이그레이션: event_stats 에 동일 이벤트 판별용 agency_norm·platform 컬럼 추가
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(event_stats)").fetchall()}
+    for c in ("agency_norm", "platform"):
+        if c not in cols:
+            conn.execute(f"ALTER TABLE event_stats ADD COLUMN {c} TEXT")
     return conn
 
 
@@ -391,7 +401,60 @@ class YTBudgetExceeded(Exception):
     pass
 
 
-def load_youtube_channels(path: Path) -> dict:
+def load_discovered_channels(conn) -> list[dict]:
+    """seen_events.db 에 영속화된 자동 발굴 채널 목록(다음 실행에서 JSON 와치리스트로 병합)."""
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT channel_id, handle, name, group_name, added, via FROM discovered_channels "
+            "ORDER BY added, channel_id").fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        cid = str(r["channel_id"] or "")
+        if not cid.startswith("UC"):
+            continue
+        out.append({"channel_id": cid, "handle": cm.clean(r["handle"] or ""), "name": cm.clean(r["name"] or ""),
+                    "group": cm.clean(r["group_name"] or "자동수집"), "auto": True,
+                    "added": r["added"] or "", "via": r["via"] or ""})
+    return out
+
+
+def save_discovered_channels(conn, entries: list[dict]) -> int:
+    """자동 발굴 채널을 seen_events.db(discovered_channels)에 저장 — Actions 캐시(seen_events.db)와 함께 영속된다."""
+    if conn is None or not entries:
+        return 0
+    now = cm.now_kst().isoformat(timespec="seconds")
+    n = 0
+    for e in entries:
+        cid = str((e or {}).get("channel_id") or "")
+        if not cid.startswith("UC"):
+            continue
+        conn.execute(
+            """INSERT INTO discovered_channels(channel_id, handle, name, group_name, added, via, updated_at)
+               VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(channel_id) DO UPDATE SET handle=excluded.handle, name=excluded.name,
+               group_name=excluded.group_name, via=excluded.via, updated_at=excluded.updated_at""",
+            (cid, cm.clean(e.get("handle") or ""), cm.clean(e.get("name") or ""),
+             cm.clean(e.get("group") or "자동수집"), e.get("added") or "", e.get("via") or "", now))
+        n += 1
+    return n
+
+
+def flush_discovered_channels(conn, watch: dict) -> int:
+    """watch 에서 이번 실행에 새로 발굴된 채널(pending_db)을 DB 에 기록한다."""
+    pend = list(watch.get("pending_db") or [])
+    if not pend:
+        return 0
+    n = save_discovered_channels(conn, pend)
+    conn.commit()
+    watch["pending_db"] = []
+    return n
+
+
+def load_youtube_channels(path: Path, conn=None) -> dict:
     doc = {}
     if path.exists():
         try:
@@ -404,7 +467,15 @@ def load_youtube_channels(path: Path) -> dict:
     doc.setdefault("version", 1)
     doc.setdefault("_comment", "티끌모아 유튜브 와치리스트. channels 배열에 한 줄(handle 또는 channel_id)만 추가하면 다음 실행부터 매일 수집됩니다.")
     ids = {str(ch.get("channel_id")) for ch in doc["channels"] if isinstance(ch, dict) and ch.get("channel_id")}
-    return {"doc": doc, "ids": ids, "dirty": False}
+    dirty = False
+    # seen_events.db 에 영속화된 자동 발굴 채널을 JSON 와치리스트에 병합(중복 channel_id 제외)
+    for entry in load_discovered_channels(conn):
+        if entry["channel_id"] in ids:
+            continue
+        doc["channels"].append(entry)
+        ids.add(entry["channel_id"])
+        dirty = True
+    return {"doc": doc, "ids": ids, "dirty": dirty, "pending_db": []}
 
 
 def save_youtube_channels(path: Path, watch: dict) -> None:
@@ -429,6 +500,8 @@ def add_watch_channel(watch: dict, ch: dict, today_iso: str, via: str, max_chann
     doc["channels"].append(entry)
     watch["ids"].add(cid)
     watch["dirty"] = True
+    # JSON 은 Scheduled Actions 실행 간 휘발될 수 있으므로 DB(discovered_channels)에도 저장 대기
+    watch.setdefault("pending_db", []).append(entry)
     return True
 
 
@@ -564,12 +637,14 @@ def upsert_event_stats(conn, rec: dict, cand: dict, today_iso: str) -> None:
         odds = None
     key = rec.get("fp_url") or ("t:" + (rec.get("title_norm") or ""))
     now = cm.now_kst().isoformat(timespec="seconds")
-    conn.execute("""INSERT INTO event_stats(stat_key, url_key, title_norm, comments, winners, odds, source, updated_at)
-                    VALUES(?,?,?,?,?,?,?,?)
+    conn.execute("""INSERT INTO event_stats(stat_key, url_key, title_norm, comments, winners, odds, source, updated_at,
+                                                   agency_norm, platform)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(stat_key) DO UPDATE SET comments=excluded.comments, winners=excluded.winners,
-                    odds=excluded.odds, source=excluded.source, updated_at=excluded.updated_at""",
+                    odds=excluded.odds, source=excluded.source, updated_at=excluded.updated_at,
+                    agency_norm=excluded.agency_norm, platform=excluded.platform""",
                  (key, rec.get("fp_url"), rec.get("title_norm"), comments, winners, odds,
-                  cand.get("obs_source") or "한푼줍줍 집계", now))
+                  cand.get("obs_source") or "한푼줍줍 집계", now, rec.get("agency_norm"), rec.get("platform")))
 
 
 def run_collect(args) -> dict:
@@ -590,7 +665,8 @@ def run_collect(args) -> dict:
     last_req = [0.0]
     yt_budget = {"requests": 0, "max": int(getattr(args, "yt_max_requests", 400))}
     has_yt = any(s.get("kind") in ("youtube_search", "youtube_channels") for s in src_list)
-    watch = load_youtube_channels(Path(getattr(args, "youtube_channels", str(YOUTUBE_CHANNELS_DEFAULT)))) if has_yt else None
+    watch = (load_youtube_channels(Path(getattr(args, "youtube_channels", str(YOUTUBE_CHANNELS_DEFAULT))), conn=conn)
+             if has_yt else None)
     total_fetched = 0
     total_new = 0
     total_dup = 0
@@ -705,6 +781,9 @@ def run_collect(args) -> dict:
                         new_records.append((eid2, rec))
                 if not args.dry_run:
                     conn.commit()
+                if watch is not None and watch.get("pending_db") and not args.dry_run:
+                    # 자동 발굴 채널을 seen_events.db(discovered_channels)에 영속화 — Actions 캐시와 함께 다음 실행으로 연결
+                    flush_discovered_channels(conn, watch)
                 extra = ""
                 if src.get("kind") == "youtube_search":
                     extra = f" q={st.get('queries_ok')}/{st.get('queries_total')} req={st.get('requests')} +ch={len(st.get('added_channels') or [])}"
