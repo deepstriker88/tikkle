@@ -6,13 +6,16 @@
 """
 from __future__ import annotations
 
+import datetime
 import html
 import json
 import re
+import urllib.parse
 from urllib.parse import urljoin
 
 from lxml import html as LH
 
+import common as cm
 from common import clean, parse_date, clean_agency
 
 
@@ -181,7 +184,28 @@ def parse_hanpun(text: str, today) -> list[dict]:
         ch = attrs.get("data-ch", "")
         w_raw = str(attrs.get("data-winners", "") or "").strip()
         winner_s = "" if w_raw in ("0", "0명") else w_raw  # 0 은 '0명'이 아니라 '미공개'
+        # 관측 경쟁률(한푼줍줍이 공개 댓글 수로 집계한 값): data-odds(댓글/당첨) + igstat 댓글 수
+        obs_odds = None
+        try:
+            od = str(attrs.get("data-odds", "") or "").strip()
+            if od and float(od) > 0:
+                obs_odds = float(od)
+        except Exception:
+            obs_odds = None
+        obs_comments = None
+        cm_m = re.search(r'class="igstat"[^>]*title="[^"]*?댓글\s*([0-9,]+)\s*개', block)
+        if cm_m:
+            try:
+                obs_comments = int(cm_m.group(1).replace(",", ""))
+            except Exception:
+                obs_comments = None
+        obs_winners = None
+        if obs_odds and obs_comments:
+            obs_winners = int(re.search(r'당첨\s*([0-9,]+)\s*명', block).group(1).replace(",", "")) if re.search(r'당첨\s*([0-9,]+)\s*명', block) else None
         out.append(C(
+            obs_odds=obs_odds,
+            obs_comments=obs_comments,
+            obs_winners=obs_winners,
             org=org,
             title=title,
             prize=prize,
@@ -613,5 +637,413 @@ def parse_eventmoa(text: str, today) -> list[dict]:
             deadline="", how="유튜브 구독·좋아요·댓글 이벤트",
             url=url, channel="유튜브", media_hint="유튜브이벤트",
             note="이벤트모아 집계(요약 카드) — 원문 확인 필요",
+        ))
+    return out
+
+
+# ──────────────────────────────────────────────────────────────
+# 18) 유튜브 — 키워드 검색 HTML · 채널 RSS · 채널 게시물(posts) HTML
+#     0토큰 HTTP 파싱: ytInitialData(JSON) / Atom XML 만 읽는다.
+#     필터: 제목에 이벤트 키워드(common.youtube_event_reason) — 무관 키워드는 제외,
+#           제목에 없으면 설명·본문 앞부분의 강한 이벤트 문구(common.youtube_desc_event)만 허용.
+# ──────────────────────────────────────────────────────────────
+_YT_HOW_VIDEO = "유튜브 영상 이벤트 — 설명란·고정댓글 확인"
+_YT_HOW_POST = "유튜브 채널 게시물 이벤트 — 게시물 댓글 확인"
+
+
+def _yt_initial_data(text: str):
+    key = "var ytInitialData = "
+    i = (text or "").find(key)
+    if i < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text, i + len(key))
+    except Exception:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _yt_walk(obj, key: str) -> list:
+    out = []
+    stack = [obj]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict):
+            if key in o:
+                out.append(o[key])
+            stack.extend(v for k, v in o.items() if k != key and isinstance(v, (dict, list)))
+        elif isinstance(o, list):
+            stack.extend(o)
+    return out
+
+
+def _yt_runs(o) -> str:
+    if isinstance(o, dict):
+        if "runs" in o:
+            return "".join(str(r.get("text", "")) for r in (o.get("runs") or []))
+        return str(o.get("simpleText") or "")
+    return str(o or "")
+
+
+def _yt_decode_handle(cb: str) -> str:
+    cb = str(cb or "").strip()
+    if not cb:
+        return ""
+    if cb.startswith("http"):
+        cb = "/" + cb.split("://", 1)[1].split("/", 1)[1] if "/" in cb.split("://", 1)[1] else ""
+    if cb.startswith("/"):
+        cb = cb[1:]
+    if cb.startswith("@"):
+        return "@" + urllib.parse.unquote(cb[1:])
+    return cb
+
+
+_YT_REWARD_WORDS = (
+    "키보드", "키캡", "스위치", "마우스", "모니터", "스피커", "이어폰", "헤드폰", "헤드셋", "노트북", "태블릿",
+    "아이패드", "갤럭시", "에어팟", "스마트워치", "충전기", "보조배터리", "거치대", "마이크", "조명", "장패드",
+    "데스크매트", "공구함", "공구", "드릴", "임팩", "드라이버", "렌치", "멀티탭", "청소기", "가습기", "제습기",
+    "커피", "아메리카노", "라떼", "기프티콘", "기프트카드", "상품권", "네이버페이", "포인트", "쿠폰", "교환권",
+    "금액권", "이용권", "관람권", "티켓", "굿즈", "텀블러", "마사지기", "향수", "도서", "식품", "간식", "쿠키",
+    "케이크", "치킨", "피자", "버거", "아이스크림", "원권", "세트",
+)
+_YT_PRIZE_STOP = ("이벤트", "댓글", "구독", "좋아요", "팔로우", "참여", "추첨", "영상", "채널", "오늘", "이번",
+                  "지금", "함께", "여러분", "기간", "마감", "안내")
+_YT_PRIZE_PAT3 = re.compile(r"(?:증정|드림|giveaway)\s*[:：]\s*([^\n|/·]{2,36})", re.I)
+_YT_PRIZE_PAT2 = re.compile(r"([가-힣A-Za-z0-9()&+.\-\s]{2,28}?)\s*(?:증정|드려요|드립니다|드림|제공|나눔|선물)")
+_YT_PRIZE_PAT1 = re.compile(r"(?:경품|상품|선물|기프티콘|상품권|혜택)\s*(?:으로|을|를|은|는)?\s*[:：]?\s*([^\n|/·]{2,36})")
+_YT_AMOUNT_RE = re.compile(r"\d[\d,.]*\s*(?:만|천)?\s*원")
+_YT_BAD_TAIL_RE = re.compile(r"(?:니다|합니다|드립니다|해요|세요|어요|겠습니다|었습니다|았습니다|습니다)$")
+_YT_PRIZE_BAD_WORDS = ("이벤트", "나눔", "댓글", "구독", "좋아요", "참여", "추첨", "무료", "오늘", "이번", "지금",
+                       "여러분", "기념", "프로모션", "할인", "행사", "공지", "안내", "마감", "기간", "당첨")
+
+
+def _yt_tidy(s: str) -> str:
+    s = re.sub(r"^[\-–—:·•\s]+|[\-–—:·•\s]+$", "", clean(s or ""))
+    s = re.sub(r"(\s*[!~])+$", "", s)
+    return s[:60].strip()
+
+
+def _yt_prize_ok(s: str) -> bool:
+    s = (s or "").strip()
+    if not (2 <= len(s) <= 40):
+        return False
+    if _YT_BAD_TAIL_RE.search(s):
+        return False
+    return bool(_YT_AMOUNT_RE.search(s) or any(w in s for w in _YT_REWARD_WORDS))
+
+
+def _yt_prize_clean(g: str) -> str:
+    g = _yt_tidy(g)
+    for sep in ("!", "?", ".", "…", "—", "|"):
+        if sep in g:
+            g = g.split(sep)[-1].strip()
+    for stop in _YT_PRIZE_STOP:
+        if stop in g:
+            g = g.split(stop)[-1].strip(" ,·")
+    g = " ".join(g.split()[:5])
+    return g.strip(" ,·")
+
+
+def _yt_prize_body(body: str, channel_name: str = "") -> str:
+    """경품 추출용 본문 — 채널명·[태그] 를 지워 브랜드명이 경품으로 잡히지 않게 한다."""
+    b = clean(body or "")
+    b = re.sub(r"\[[^\]]{0,40}\]", " ", b)
+    cn = clean(channel_name or "")
+    if cn:
+        for tok in {cn, cn.replace(" ", "")}:
+            if tok and len(tok) >= 2:
+                b = b.replace(tok, " ")
+    return re.sub(r"\s+", " ", b).strip()
+
+
+def yt_extract_prize(text: str) -> str:
+    """설명·제목·게시물 본문에서 경품 문구를 추정 추출(휴리스틱, 추정값)."""
+    t = clean(text or "")
+    if not t:
+        return ""
+    for rx in (_YT_PRIZE_PAT3, _YT_PRIZE_PAT2, _YT_PRIZE_PAT1):
+        for m in rx.finditer(t):
+            g = _yt_prize_clean(m.group(1))
+            if _yt_prize_ok(g):
+                return g[:40]
+    # 보상 단어 주변 창(window) — 앞 토큰(브랜드·모델명)과 개수 표현을 함께
+    for w in _YT_REWARD_WORDS:
+        for i in [k for k in range(len(t)) if t.startswith(w, k)][:3]:
+            start = t.rfind(" ", 0, max(0, i)) + 1 if i > 0 else 0
+            prev_start = t.rfind(" ", 0, max(0, start - 1)) + 1 if start > 0 else 0
+            prev = t[prev_start:start].strip(" [](){}·,·\"'")
+            end = i + len(w)
+            m = re.match(r"[가-힣A-Za-z0-9+\-]*", t[end:])
+            if m:
+                end += m.end()
+            m2 = re.match(r"\s*\d+\s*(?:종|개|명|세트|박스|장|병|잔|개입)", t[end:])
+            if m2:
+                end += m2.end()
+            base = t[start:end].strip(" [](){}·,·\"'")
+            if (prev and 1 <= len(prev) <= 12 and re.search(r"[가-힣A-Za-z0-9]", prev)
+                    and not any(b in prev for b in _YT_PRIZE_BAD_WORDS) and not re.search(r"[다요]$", prev)):
+                base = prev + " " + base
+            base = _yt_tidy(base)
+            if _yt_prize_ok(base):
+                return base[:40]
+    return ""
+
+
+_YT_DATE_CTX_RE = re.compile(
+    r"(?:마감|종료|까지|마감일|마감일자|이벤트\s*기간|이벤트\s*종료)\s*[:：]?\s*(?:~|-|–)?\s*"
+    r"(\d{4}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}|\d{1,2}\s*[월/.]\s*\d{1,2}\s*일?)")
+_YT_CUTOFF_WORD_RE = re.compile(r"(?:마감|종료|까지)\s*[:：]?\s*~?\s*(\d{1,2}\s*[월/.]\s*\d{1,2})")
+_YT_TILDE_DATE_RE = re.compile(r"~\s*(\d{4}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}|\d{1,2}\s*[월/.]\s*\d{1,2}\s*일?)")
+
+
+def yt_extract_deadline(text: str, today=None) -> str:
+    """마감 문맥(마감·종료·까지·~)이 붙은 날짜만 마감일로 추출(추정값, 없으면 '')."""
+    t = clean(text or "")
+    if not t:
+        return ""
+    for rx in (_YT_DATE_CTX_RE, _YT_CUTOFF_WORD_RE, _YT_TILDE_DATE_RE):
+        m = rx.search(t)
+        if m:
+            d = parse_date(m.group(1), today)
+            if d:
+                return d
+    return ""
+
+
+_YT_REL_RE = re.compile(r"(\d+)\s*(분|시간|일|주|개월|년)\s*전")
+
+
+def yt_relative_days(s: str):
+    t = str(s or "")
+    if "방금" in t or "초 전" in t:
+        return 0
+    if "어제" in t:
+        return 1
+    m = _YT_REL_RE.search(t)
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n * {"분": 0, "시간": 0, "일": 1, "주": 7, "개월": 30, "년": 365}[m.group(2)]
+
+
+def _yt_search_entries(text: str, today, query: str = ""):
+    """검색 결과 HTML → [(후보 dict, 채널 dict)] — 이벤트 필터 통과 영상만."""
+    data = _yt_initial_data(text)
+    if not data:
+        return []
+    out = []
+    for v in _yt_walk(data, "videoRenderer"):
+        if not isinstance(v, dict):
+            continue
+        vid = str(v.get("videoId") or "")
+        if len(vid) != 11:
+            continue
+        title = clean(_yt_runs(v.get("title")))
+        if not title:
+            continue
+        snip = clean(" ".join(_yt_runs(s.get("snippetText")) for s in (v.get("detailedMetadataSnippets") or [])))
+        # 제목 기준 필터(브리프): 제목에 이벤트 키워드가 있고 무관 키워드·판매프로모션이 없을 때만
+        if cm.youtube_event_reason(title) is not None:
+            continue
+        by = ((v.get("longBylineText") or v.get("ownerText") or {}).get("runs") or [{}])[0]
+        ch_name = clean(by.get("text") or "")
+        if cm.YT_NEWS_CHANNEL_RE.search(ch_name):  # 언론사·뉴스 채널 제외
+            continue
+        be = (by.get("navigationEndpoint") or {}).get("browseEndpoint") or {}
+        ch = {"channel_id": str(be.get("browseId") or ""),
+              "handle": _yt_decode_handle(be.get("canonicalBaseUrl") or ""), "name": ch_name}
+        pub = clean(_yt_runs(v.get("publishedTimeText")))
+        body = f"{title} {snip}"
+        cand = C(org=ch_name, title=title, prize=yt_extract_prize(_yt_prize_body(body, ch_name)),
+                 deadline=yt_extract_deadline(body, today), how=_YT_HOW_VIDEO,
+                 url=f"https://www.youtube.com/watch?v={vid}", channel="유튜브", media_hint="유튜브이벤트",
+                 note=clean(f"검색:{query} · 게시:{pub} · {snip[:140]}"))
+        out.append((cand, ch))
+    return out
+
+
+def parse_youtube_search(text: str, today, query: str = "") -> list[dict]:
+    return [c for c, _ in _yt_search_entries(text, today, query)]
+
+
+def youtube_search_channels(text: str, today, query: str = "") -> list[dict]:
+    """검색 결과 HTML 중 '이벤트 필터를 통과한 영상'의 채널 정보(와치리스트 자동 누적용)."""
+    return [ch for _, ch in _yt_search_entries(text, today, query)]
+
+
+def parse_youtube_rss(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
+    """채널 RSS(최신 15개 업로드) — 제목(또는 설명 앞부분)에 이벤트 문구가 있는 영상만."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(text)
+    except Exception:
+        return []
+    ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
+          "media": "http://search.yahoo.com/mrss/"}
+    feed_title = clean(root.findtext("a:title", "", ns) or "")
+    cname = clean(channel_name) or feed_title
+    out = []
+    for e in root.findall("a:entry", ns):
+        vid = (e.findtext("yt:videoId", "", ns) or "").strip()
+        title = clean(e.findtext("a:title", "", ns) or "")
+        if not vid or not title:
+            continue
+        published = clean((e.findtext("a:published", "", ns) or "")[:10])
+        # 최근 60일 이내 업로드만(채널 RSS 는 최신 15개라 오래된 영상이 섞여 들어옴)
+        try:
+            pub_d = datetime.date.fromisoformat(published) if published else None
+            if pub_d and (today - pub_d).days > 60:
+                continue
+        except Exception:
+            pass
+        desc = clean(e.findtext("media:group/media:description", "", ns) or "")
+        if cm.youtube_event_reason(title) is not None:
+            continue
+        body = f"{title} {desc[:600]}"
+        out.append(C(
+            org=cname, title=title, prize=yt_extract_prize(_yt_prize_body(body, cname)),
+            deadline=yt_extract_deadline(body, today), how=_YT_HOW_VIDEO,
+            url=f"https://www.youtube.com/watch?v={vid}", channel="유튜브", media_hint="유튜브이벤트",
+            note=clean(f"채널 RSS · 게시:{published}"),
+        ))
+    return out
+
+
+def parse_youtube_posts(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
+    """채널 게시물(/posts) HTML — 최근 게시물 중 이벤트 문구가 있는 것만."""
+    data = _yt_initial_data(text)
+    if not data:
+        return []
+    cname = clean(channel_name)
+    out = []
+    for p in _yt_walk(data, "backstagePostRenderer"):
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("postId") or "")
+        if not pid:
+            continue
+        raw_body = _yt_runs(p.get("contentText"))
+        body = clean(raw_body)
+        if len(body) < 8:
+            continue
+        pub = clean(_yt_runs(p.get("publishedTimeText")))
+        age = yt_relative_days(pub)
+        if age is not None and age > 60:
+            continue
+        head = body[:600]
+        if cm.YT_WINNER_RE.search(body):  # 당첨자 발표·결과 공개 게시물 제외
+            continue
+        if cm.YT_NOISE_RE.search(head[:120]) or cm.YT_PROMO_RE.search(head[:120]) and not cm.YT_GIVEAWAY_RE.search(head[:120]):
+            continue
+        segs = [clean(x) for x in re.split(r"\n+|(?<=[.!?])\s+", raw_body) if clean(x)]
+        ev_seg = next((sg for sg in segs if cm.youtube_event_reason(sg) is None), "")
+        if not ev_seg:
+            continue
+        title = ev_seg
+        title = (title or body)[:90]
+        out.append(C(
+            org=cname, title=title, prize=yt_extract_prize(_yt_prize_body(body, cname)),
+            deadline=yt_extract_deadline(body, today), how=_YT_HOW_POST,
+            url=f"https://www.youtube.com/post/{pid}", channel="유튜브", media_hint="유튜브이벤트",
+            note=clean(f"채널 게시물 · {pub}"),
+        ))
+    return out
+
+
+def youtube_channel_meta(text: str) -> dict:
+    """채널 페이지 HTML에서 채널 ID(externalId)·이름·핸들 추출(핸들만 적은 수동 등록 채널 해석용)."""
+    t = text or ""
+    m = re.search(r'"externalId":"(UC[\w-]{22})"', t)
+    if not m:
+        return {}
+    tm = re.search(r'<meta property="og:title" content="([^"]*)"', t)
+    hm = re.search(r'"vanityChannelUrl":"http://www\.youtube\.com/(@[^"]+)"', t)
+    return {
+        "channel_id": m.group(1),
+        "name": html.unescape(tm.group(1)) if tm else "",
+        "handle": _yt_decode_handle("/" + hm.group(1)) if hm else "",
+    }
+
+
+# ──────────────────────────────────────────────────────────────
+# 19) 이벤트 코리아 (events.kr) — 목록 HTML + 상세 페이지에서 원문 링크 보강
+# ──────────────────────────────────────────────────────────────
+_KR_ORIG_LINK_RE = re.compile(
+    r"(?:youtube\.com|youtu\.be|instagram\.com|form\.naver\.com|docs\.google\.com|forms\.gle|"
+    r"blog\.naver\.com|m\.blog\.naver\.com|pf\.kakao\.com|smartstore\.naver\.com)", re.I)
+
+
+def parse_events_kr(text: str, today) -> list[dict]:
+    """events.kr 목록(20건/페이지) — 각 행에서 id·주최·제목·경품·마감(MM/DD) 추출."""
+    out = []
+    for m in re.finditer(r'<tr[^>]*class="[^"]*event-list-row[^"]*"[^>]*>(.*?)</tr>', text, re.S):
+        row = m.group(1)
+        idm = re.search(r'event\.php\?id=(\d+)', row)
+        if not idm:
+            continue
+        eid = idm.group(1)
+        tm = re.search(r'class="event-title-text"[^>]*title="([^"]*)"', row)
+        if not tm:
+            tm = re.search(r'class="event-title-text"[^>]*>(.*?)</strong>', row, re.S)
+        title = clean(html.unescape(tm.group(1) if tm else ""))
+        if not title:
+            continue
+        hm = re.search(r'class="[^"]*event-host[^"]*">(.*?)</span>', row, re.S)
+        host = clean(re.sub(r"<[^>]+>", "", html.unescape(hm.group(1)))).strip("[] ") if hm else ""
+        pm = re.search(r'class="prize-tooltip">(.*?)</span>', row, re.S)
+        prize = clean(html.unescape(pm.group(1))) if pm else ""
+        dm = re.search(r"마감:\s*(\d{1,2})/(\d{1,2})", row)
+        deadline = ""
+        if dm:
+            deadline = parse_date(f"{dm.group(1)}/{dm.group(2)}", today)
+        out.append(C(
+            org=host, title=title, prize=prize, deadline=deadline,
+            how="이벤트 코리아 상세페이지에서 원문 링크 확인", url=f"https://events.kr/event.php?id={eid}",
+            media_hint=None, note="집계:이벤트코리아 · 원문 링크 확인 후 갱신",
+            detail_id=eid,
+        ))
+    return out
+
+
+def parse_events_kr_detail(text: str, today) -> dict:
+    """events.kr 상세 페이지 → 원문(official) 링크·마감일·경품 추출."""
+    orig = ""
+    for m in re.finditer(r'href="(https?://[^"]+)"', text or ""):
+        u = html.unescape(m.group(1)).strip()
+        if "events.kr" in u or "chatgpt" in u or "claude.ai" in u or "perplexity" in u:
+            continue
+        if _KR_ORIG_LINK_RE.search(u):
+            orig = u
+            break
+    try:
+        body_txt = clean(LH.fromstring(text).text_content())
+    except Exception:
+        body_txt = clean(re.sub(r"<[^>]+>", " ", text or ""))
+    deadline = ""
+    m = re.search(r"(?:이벤트\s*기간|응모\s*기간|행사\s*기간)\s*[:：]?\s*[^~]{0,40}~\s*(20\d{2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2})", body_txt)
+    if not m:
+        m = re.search(r"마감\s*[:：]?\s*(20\d{2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2})", body_txt)
+    if m:
+        deadline = parse_date(m.group(1), today)
+    prize = ""
+    pm = re.search(r"경품\s*[:：]\s*([^※✔]{2,80})", body_txt)
+    if pm:
+        prize = clean(pm.group(1))[:80]
+    return {"url": orig, "deadline": deadline, "prize": prize}
+
+
+# ──────────────────────────────────────────────────────────────
+# 20) 혜택마당 (benefitmadang.com/s/event) — JSON-LD ItemList
+# ──────────────────────────────────────────────────────────────
+def parse_benefitmadang(text: str, today) -> list[dict]:
+    out = []
+    for it in _jsonld_itemlist(text):
+        url = it.get("url") or ""
+        name = clean(it.get("name") or "")
+        if not name:
+            continue
+        out.append(C(
+            org="", title=name, prize="", deadline="", how="혜택마당 이벤트 목록(집계) — 원문 확인 필요",
+            url=url, channel="", media_hint=None, note="혜택마당 집계(요약 카드) — 원문 확인 필요",
         ))
     return out

@@ -44,6 +44,29 @@ SOURCES = [
      "parser": "parse_eungcheon", "kind": "html"},
     {"id": "eventmoa", "name": "이벤트모아(유튜브)", "url": "https://eventmoa.net/p/youtube",
      "parser": "parse_eventmoa", "kind": "html"},
+    # ── 2026-12-29 Phase 2 발굴 소스 ──────────────────────────
+    {"id": "events_kr", "name": "이벤트 코리아", "url": "https://events.kr/", "parser": "parse_events_kr", "kind": "html",
+     "detail": {"url_tmpl": "https://events.kr/event.php?id={id}", "parser": "parse_events_kr_detail", "max": 20},
+     "note": "목록 20건 + 상세 페이지에서 원문(official) 링크 확인(최대 20회)"},
+    {"id": "benefitmadang", "name": "혜택마당", "url": "https://benefitmadang.com/s/event",
+     "parser": "parse_benefitmadang", "kind": "html", "note": "JSON-LD ItemList 24건(집계 URL → pending)"},
+    # ── 유튜브 소규모 채널 이벤트 (2026-12-29 · 0토큰 HTTP) ─────────────────
+    #  * youtube.com robots.txt 는 /results 와 /feeds/videos.xml 을 Disallow 로 둔다.
+    #    사용자 지시(2026-12-29)로 키워드 검색 HTML·채널 RSS 를 1일 1회·저빈도(요청 간 1초·통합 상한 240회)로만 호출한다.
+    #    (기존 17개 소스는 robots_allowed() 검사를 그대로 거친다 — 유튜브 두 소스만 자체 상한 경로를 쓴다.)
+    {"id": "youtube_search", "name": "유튜브 키워드검색", "url": "https://www.youtube.com/results",
+     "parser": "parse_youtube_search", "kind": "youtube_search",
+     "parser_kw": {"queries": [
+         "공구 이벤트", "공구 무료나눔", "구독자 이벤트", "팔로워 이벤트", "댓글 이벤트", "추첨 이벤트",
+         "무료나눔", "데스크테리어 이벤트", "아이티 기기 이벤트", "모니터 나눔", "키보드 나눔", "공구함 나눔",
+         "커스텀 키보드 이벤트", "IT 기기 나눔", "가전 이벤트",
+         "캠핑 나눔", "가전 나눔", "PC 조립 이벤트", "스피커 나눔", "헤드폰 나눔",
+         "카메라 나눔", "문구 이벤트", "태블릿 나눔", "스마트워치 이벤트", "기계식 키보드 나눔",
+     ]},
+     "robots_note": "youtube robots.txt /results Disallow — 2026-12-29 사용자 지시로 저빈도 HTTP 사용"},
+    {"id": "youtube_channels", "name": "유튜브 채널 와치리스트", "url": "https://www.youtube.com/feeds/videos.xml",
+     "parser": "parse_youtube_rss", "kind": "youtube_channels",
+     "robots_note": "youtube robots.txt /feeds/videos.xml Disallow — 2026-12-29 사용자 지시로 저빈도 HTTP 사용(채널 RSS + 게시물 /posts HTML)"},
 ]
 
 SOURCE_BY_ID = {s["id"]: s for s in SOURCES}

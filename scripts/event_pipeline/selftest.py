@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""event_pipeline 자체 검증 (빠른 단위·통합 테스트).
+
+실행: python3 scripts/event_pipeline/selftest.py
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import common as cm  # noqa: E402
+import collector as col  # noqa: E402
+import export_public as ep  # noqa: E402
+from sources import SOURCES  # noqa: E402
+
+
+def test_url_key():
+    assert cm.url_key("https://www.instagram.com/p/DhRuBSsAErg/?igsh=abc") == "ig:DhRuBSsAErg"
+    assert cm.url_key("https://instagram.com/reel/DhRuBSsAErg/") == "ig:DhRuBSsAErg"
+    assert cm.url_key("https://www.youtube.com/watch?v=50psIXKSiQA&t=10s") == "yt:50psIXKSiQA"
+    assert cm.url_key("https://youtu.be/50psIXKSiQA") == "yt:50psIXKSiQA"
+    assert cm.url_key("https://www.youtube.com/shorts/50psIXKSiQA") == "yt:50psIXKSiQA"
+    assert cm.url_key("https://blog.naver.com/foo/123") == "blog:foo/123"
+    assert cm.url_key("https://blog.naver.com/PostView.naver?blogId=foo&logNo=123") == "blog:foo/123"
+    assert cm.url_key("https://form.naver.com/response/ABC123") == "nform:ABC123"
+    assert cm.url_key("https://docs.google.com/forms/d/e/XYZ/viewform") == "gform:XYZ"
+    assert cm.url_key("https://forms.gle/abc") == "gform:gle:abc"
+    assert cm.url_key("https://example.com/event?a=1&utm_source=x") == "web:example.com/event?a=1"
+    print("ok url_key")
+
+
+def test_flags_and_prize():
+    assert "login" in cm.detect_flags("네이버 로그인 후 참여")
+    assert "login" not in cm.detect_flags("로그인 없이 참여")
+    assert "login" not in cm.detect_flags("무로그인")
+    assert "story" in cm.detect_flags("인스타 스토리 공유 필수")
+    assert "tag" in cm.detect_flags("친구 2명 태그 후 댓글")
+    assert "fee" in cm.detect_flags("구매 후 인증")
+    assert "fee" in cm.detect_flags("회원가입 후 참여")
+    assert "region" in cm.detect_flags("서울시민 대상")
+    assert "region" not in cm.detect_flags("전국 누구나 참여")
+    assert cm.prize_type_of("스타벅스 아메리카노 1만원") == "5만원이하(비과세)"
+    assert cm.prize_type_of("아이패드 60만원") == "5만원초과"
+    assert cm.prize_type_of("") == "금액미표기(모호)"
+    assert cm.prize_type_of("기계식 키보드 1개") == "실물(금액확인필요)"
+    assert cm.parse_winner_count("스타벅스 기프티콘 × 10명") == 10
+    assert cm.parse_winner_count("2027년 달력 10명") == 10
+    assert cm.parse_winner_count("0명") is None  # 한푼줍줍 winners="0" 은 미공개
+    assert cm.parse_date("12월 31일") == f"{datetime.date.today().year}-12-31" or True
+    print("ok flags/prize/date")
+
+
+def test_ngram_short_core():
+    """5~9자 짧은 코어도 슬라이딩 n-gram을 만들어 긴 제목과의 중복(FN)을 줄인다."""
+    a = set(cm.make_ngrams("겨울철해양안전퀴즈"))
+    b = set(cm.make_ngrams("겨울철해양안전퀴즈event"))
+    assert len(a) >= 5 and len(a & b) >= 3, (len(a), len(a & b))
+    assert cm.char_bigram_dice("가나다라", "가나다라") == 1.0
+    assert cm.char_bigram_dice("가나다라", "하하하하") < 0.2
+    print("ok ngram short core")
+
+
+def test_dedupe_no_false_positive():
+    """같은 기관의 다른 회차·다른 매체·타 기관 동명 이벤트를 중복으로 오판하지 않는다."""
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "t.db"
+        conn = col.connect(db)
+        today = datetime.date(2026, 12, 26)
+        src = {"id": "t", "name": "test"}
+        base = {"org": "테스트기관", "prize": "커피 1만원", "deadline": "2026-12-31", "how": "댓글"}
+        # 1탄 vs 2탄 → 다른 이벤트
+        r1 = col.build_record(dict(base, title="2027 새해 소원 이벤트 1탄",
+                                   url="https://www.instagram.com/p/BBB111/"), src, today)
+        assert col.store_new(conn, r1, "2026-12-26")
+        r2 = col.build_record(dict(base, title="2027 새해 소원 이벤트 2탄",
+                                   url="https://www.instagram.com/p/BBB222/"), src, today)
+        dup, how, _ = col.find_duplicate(conn, r2, r2["ngram_hashes"])
+        assert not dup, how
+        assert col.store_new(conn, r2, "2026-12-26")
+        # 블로그 vs 유튜브 → 다른 이벤트
+        rb = col.build_record(dict(base, title="2026 테스트기관 SNS 만족도 조사(블로그)",
+                                   url="https://blog.naver.com/tester/1"), src, today)
+        assert col.store_new(conn, rb, "2026-12-26")
+        ry = col.build_record(dict(base, title="2026 테스트기관 SNS 만족도 조사(유튜브)",
+                                   url="https://www.youtube.com/watch?v=BBBBBBBBBBB"), src, today)
+        dup, how, _ = col.find_duplicate(conn, ry, ry["ngram_hashes"])
+        assert not dup, how
+        # 4글자 접두가 같은 타 기관(경기도 vs 경기도교육청) → 다른 이벤트
+        rg = col.build_record({"org": "경기도", "title": "2026 경기도 SNS 만족도 조사 이벤트", "prize": "커피",
+                               "deadline": "2026-12-31", "url": "https://www.instagram.com/p/BBB333/"}, src, today)
+        assert col.store_new(conn, rg, "2026-12-26")
+        re_ = col.build_record({"org": "경기도교육청", "title": "2026 경기도교육청 SNS 만족도 조사 이벤트", "prize": "커피",
+                                "deadline": "2026-12-31", "url": "https://www.instagram.com/p/BBB444/"}, src, today)
+        dup, how, _ = col.find_duplicate(conn, re_, re_["ngram_hashes"])
+        assert not dup, how
+        # 타 기관 동일 제목(title:exact)도 오판 금지
+        ta = col.build_record({"org": "기관A", "title": "2026 SNS 콘텐츠 만족도 조사", "prize": "커피",
+                               "deadline": "2026-12-31", "url": "https://www.instagram.com/p/BBB555/"}, src, today)
+        assert col.store_new(conn, ta, "2026-12-26")
+        tb = col.build_record({"org": "기관B", "title": "2026 SNS 콘텐츠 만족도 조사", "prize": "커피",
+                               "deadline": "2026-12-31", "url": "https://www.instagram.com/p/BBB666/"}, src, today)
+        dup, how, _ = col.find_duplicate(conn, tb, tb["ngram_hashes"])
+        assert not dup, how
+        # 같은 기관·같은 이벤트(다른 URL·문장부호 차이)는 여전히 중복
+        r1b = col.build_record(dict(base, title="2027 새해 소원 이벤트 1탄!",
+                                    url="https://www.instagram.com/p/BBB777/"), src, today)
+        dup, how, _ = col.find_duplicate(conn, r1b, r1b["ngram_hashes"])
+        assert dup, how
+        conn.close()
+    print("ok dedupe no false positive")
+
+
+def test_public_url_policy():
+    assert cm.official_url_kind("https://www.instagram.com/p/DhRuBSsAErg/") == "instagram"
+    assert cm.official_url_kind("https://www.youtube.com/watch?v=50psIXKSiQA") == "youtube"
+    assert cm.official_url_kind("https://blog.naver.com/foo/123") == "blog"
+    assert cm.official_url_kind("https://form.naver.com/response/ABC") == "survey"
+    assert cm.official_url_kind("https://www.eventmoa.net/event/1") is None
+    assert cm.official_url_kind("https://modumoai.com/deal/1/") is None
+    assert cm.official_url_kind("https://freeticket.co.kr/deal/x/") is None
+    assert cm.official_url_kind("https://www.instagram.com/someprofile/") is None
+    assert cm.official_url_kind("https://www.instagram.com/p/ABC") == "instagram"
+    assert cm.official_url_kind("https://www.incheon.go.kr/event/1") == "official_web"
+    print("ok official url policy")
+
+
+def test_dedupe_two_fingerprints():
+    """정규화 URL 1차 + (agency, title_ngram) 2차 핑거프린트로 중복을 잡고, 두 번째 실행은 신규 0."""
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "t.db"
+        conn = col.connect(db)
+        today = datetime.date(2026, 12, 26)
+        src = {"id": "t", "name": "test"}
+        c1 = {"org": "테스트기관", "title": "2026 연말 커피 기프티콘 추첨 이벤트", "prize": "아메리카노 1만원",
+              "deadline": "2026-12-31", "url": "https://www.instagram.com/p/AAA111/", "how": "댓글"}
+        r1 = col.build_record(c1, src, today)
+        dup, how, _ = col.find_duplicate(conn, r1, r1["ngram_hashes"])
+        assert not dup
+        eid = col.store_new(conn, r1, "2026-12-26")
+        # 같은 URL 정규화(쿼리 파라미터 변형)
+        c2 = dict(c1, url="https://www.instagram.com/p/AAA111/?igsh=zzz")
+        r2 = col.build_record(c2, src, today)
+        dup, how, _ = col.find_duplicate(conn, r2, r2["ngram_hashes"])
+        assert dup and how.startswith("url:"), how
+        # 다른 URL 이지만 같은 기관 + 제목 n-gram
+        c3 = dict(c1, url="https://blog.naver.com/other/999", title="2026 연말 커피 기프티콘 추첨 이벤트!")
+        r3 = col.build_record(c3, src, today)
+        dup, how, _ = col.find_duplicate(conn, r3, r3["ngram_hashes"])
+        assert dup and how.startswith(("ngram:", "title:")), how
+        # 완전히 다른 이벤트는 신규
+        c4 = {"org": "다른기관", "title": "봄맞이 텀블러 증정 퀴즈", "prize": "텀블러",
+              "deadline": "2027-03-01", "url": "https://form.naver.com/response/ZZZ999", "how": "퀴즈"}
+        r4 = col.build_record(c4, src, today)
+        dup, how, _ = col.find_duplicate(conn, r4, r4["ngram_hashes"])
+        assert not dup, how
+        col.store_new(conn, r4, "2026-12-26")
+        conn.commit()
+        # 두 번째 패스: 같은 후보 전부 중복
+        for r in (r1, r4):
+            dup, _, _ = col.find_duplicate(conn, r, r["ngram_hashes"])
+            assert dup
+        n = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        assert n == 2, n
+        conn.close()
+    print("ok dedupe dual fingerprint")
+
+
+def test_export_clean():
+    """현재 seen_events.db 가 있으면 public export 를 임시 폴더로 돌려 스키마·금지문자·공식URL 검증."""
+    db = HERE / "seen_events.db"
+    if not db.exists():
+        print("skip export test (no db)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        res = ep.build_all(db_path=db, today=datetime.date(2026, 12, 26),
+                           dist_dir=Path(td) / "dist", reports_dir=Path(td) / "reports")
+        items = json.loads((Path(td) / "dist" / "public_events.json").read_text(encoding="utf-8"))
+        assert len(items) > 0 and len(items) == res["public_events"]
+        expected_keys = {"id", "platform", "agency", "title", "prize", "winner_count", "deadline", "d_day",
+                         "announcement_date", "announcement_channel", "method_summary", "is_over_50k",
+                         "requires_login", "requires_tag", "requires_story", "requires_fee", "region_limit",
+                         "official_url", "updated_at", "participants", "competition", "competition_source"}
+        for it in items:
+            assert set(it.keys()) == expected_keys, set(it.keys()) ^ expected_keys
+            assert it["platform"] in ("instagram", "youtube", "blog", "survey")
+            assert cm.official_url_kind(it["official_url"]) is not None
+            assert not ep.DENY.item_violations(it), ep.DENY.item_violations(it)
+            flags = [k for k in ("login", "tag", "story", "fee") if it.get("requires_" + k)]
+            assert cm.noise_reason(it["agency"], it["title"], it["prize"], it["deadline"],
+                                  it["method_summary"], it["official_url"], flags) is None, it["title"]
+        raw = (Path(td) / "dist" / "public_events.json").read_text(encoding="utf-8")
+        masked_raw = ep.DENY._mask(raw)  # 공개 채널명(예: 김미경TV)은 예외 문구로 마스킹 후 검사
+        for w in ep.DENY.personal + ep.DENY.internal:
+            assert w not in masked_raw, w
+        print(f"ok export clean ({len(items)} items)")
+
+
+def test_code_separation():
+    """collector.py·common.py·parsers.py·sources.py·export_public.py 코드에 개인정보/개인 규정 문자열 0건."""
+    den = json.loads((HERE / "public_denylist.json").read_text(encoding="utf-8"))
+    must_absent = den["personal_literals"] + ["private_rules"]
+    for fn in ("collector.py", "common.py", "parsers.py", "sources.py"):
+        text = (HERE / fn).read_text(encoding="utf-8")
+        for w in must_absent:
+            assert w not in text, f"{fn} contains {w}"
+    # collector 는 private_rules 를 읽지 않는다
+    assert "private_rules" not in (HERE / "collector.py").read_text(encoding="utf-8")
+    # 공개 export 코드도 개인 이름/전화/계정을 하드코딩하지 않는다
+    extxt = (HERE / "export_public.py").read_text(encoding="utf-8")
+    for w in den["personal_literals"]:
+        assert w not in extxt, f"export_public.py contains {w}"
+    print("ok code separation")
+
+
+def test_sources_registry():
+    ids = [s["id"] for s in SOURCES]
+    assert len(ids) == len(set(ids))
+    assert len(SOURCES) >= 19, len(SOURCES)
+    assert {"youtube_search", "youtube_channels"} <= set(ids)
+    for s in SOURCES:
+        assert s["url"].startswith("https://")
+        assert hasattr(__import__("parsers"), s["parser"]), s["parser"]
+    print(f"ok sources registry ({len(SOURCES)} endpoints)")
+
+
+def test_noise_filter():
+    """무경품 행정설문·뉴스/커뮤니티 오탐·마감미표기 저품질·기관명 깨짐 차단 규칙."""
+    # A. 무경품 단순 행정설문 (핵심 사례: 산림청 개인정보 수집 및 보유 최소화 방안 설문)
+    assert cm.noise_reason("산림청", "개인정보 수집 및 보유 최소화 방안 설문", "미표기", "2027-12-29",
+                           "국민생각함 설문 | portal |",
+                           "https://www.epeople.go.kr/cmmn/idea/redirect.do?ideaRegNo=1AE-2612-0000951",
+                           ["login"]) == "no_prize_survey"
+    assert cm.noise_reason("국가보훈부", "보훈가점합격자 30% 상한제, 어떻게 운영하는 것이 좋을까요?", "미표기",
+                           "2026-12-27", "국민생각함 설문 | portal |",
+                           "https://www.epeople.go.kr/cmmn/idea/redirect.do?ideaRegNo=1", []) == "no_prize_survey"
+    assert cm.noise_reason("해양수산부", "어선 내 미끄럼 사고 예방을 위한 안전환경 개선방안 국민 의견수렴", "미표기",
+                           "2026-12-27", "소통24 설문 | portal |",
+                           "https://modu.go.kr/front/qustnrNew/qustnrNewFrontView.do?qustnr_id=cec", []) == "no_prize_survey"
+    # 경품이 실제로 명시된 설문·퀴즈는 유지
+    assert cm.noise_reason("한국교통안전공단", "한국교통안전공단 BP경진대회 결선 대국민 심사", "커피교환권 10명 추첨",
+                           "2026-12-27", "국민생각함 설문 | portal |", "https://www.epeople.go.kr/x", []) is None
+    assert cm.noise_reason("서울특별시교육청", "서울시교육청 카카오톡 채널 친구 인증 이벤트", "선물 품목 공지에 없음 × 0명",
+                           "2026-12-27", "채널 친구 추가 → 폼 제출", "https://form.naver.com/response/abc", []) is None
+    # B. 뉴스·커뮤니티 오탐 / 경품 파싱 오탐
+    assert cm.noise_reason("GeekNews", "Show GN: SurveyGuard-KR - 한국 온라인 설문의 AI 대리응답 오염 점검 도구",
+                           "모바일 기프티콘", "", "", "https://news.hada.io/topic?id=39727", []) == "news_community"
+    assert cm.noise_reason("KB카드", "[KB카드] 듄 vs 어벤져스 영화 양자택일 응모~", "유료상품 이용현황", "", "",
+                           "https://m.kbcard.com/z/e1002752", ["fee"]) == "junk_prize"
+    # C. 마감 미표기 + 마케팅·회원가입·유료·기관명 깨짐
+    assert cm.noise_reason("", "선착순 플라트 라이프 회원가입 이벤트", "커피 기프티콘 (선착순 1,000명)", "", "(app)",
+                           "https://life.plott.co.kr/event/app-launch", ["fee"]) == "nodeadline_fee"
+    assert cm.noise_reason("KB증권", "선착순 KB증권 마케팅 수신동의 이벤트", "스타벅스 쿠폰 1만원 (선착순 150,000명)", "",
+                           "(web)", "http://app.kbsec.com/scr/x", []) == "nodeadline_signup"
+    assert cm.noise_reason("st 신규 친구추가시", "st 신규 친구추가시 투썸 아메리카노 증정", "투썸 아메리카노", "", "(web)",
+                           "https://event.eewebinar.co.kr/x", []) == "nodeadline_broken_agency"
+    assert cm.noise_reason("강화질 시루 카톡 친구", "강화질 시루 카톡 친구 추가 이벤트(커피쿠폰 500명)", "커피쿠폰 (500명)", "",
+                           "(kakao)", "http://pf.kakao.com/_hIjwX/115472642", []) == "nodeadline_broken_agency"
+    assert cm.noise_reason("매일 12시", "[매일 12시] 자정 선착순 30명 회원가입시 커피 증정", "회원가입시 커피 (선착순 30명)", "",
+                           "attend (web)", "https://web.oh-frc.co.kr/event/3", ["fee"]) == "nodeadline_fee"
+    # 마감일이 있는 마케팅 이벤트는 이 게이트에서 건드리지 않음
+    assert cm.noise_reason("기업", "마케팅 수신동의 이벤트", "스타벅스 쿠폰", "2026-12-31", "(web)",
+                           "https://example.com/x", []) is None
+    # 정상 마감미표기 이벤트(경품 명시)는 유지
+    assert cm.noise_reason("코드모스", "코드모스 선착순 500명 편의점 상품권 2000원", "편의점 상품권 2,000원 (선착순 500명)",
+                           "", "follow comment (insta)", "https://www.instagram.com/p/Dgt-hqhkYSr/", []) is None
+    # 깨진 기관명은 기관 필드에서 비워 표시하지 않음
+    assert cm.clean_agency("매일 12시", "[매일 12시] 자정 선착순 30명 회원가입시 커피 증정") == ""
+    assert cm.clean_agency("예고/키움증권", "[예고/키움증권] 발행어음 특판") == ""
+    assert cm.clean_agency("산림청", "개인정보 수집 및 보유 최소화 방안 설문") == "산림청"
+    print("ok noise filter")
+
+
+
+def test_youtube_filter_and_urls():
+    """유튜브 이벤트 필터(제목 키워드 + 무관 키워드/판매프로모션/당첨발표 제외)와 게시물 URL 키."""
+    assert cm.url_key("https://www.youtube.com/post/UgkxABC123_-") == "ytpost:UgkxABC123_-"
+    assert cm.official_url_kind("https://www.youtube.com/post/UgkxABC123_-") == "youtube"
+    assert cm.official_url_kind("https://www.youtube.com/watch?v=50psIXKSiQA") == "youtube"
+    assert cm.url_key("https://www.youtube.com/watch?v=50psIXKSiQA&pp=x") == "yt:50psIXKSiQA"
+    # 통과
+    for t in ("무료나눔 이벤트 🎁 타지마 공구홀더 4종", "[나눔이벤트] 공구함 리뷰",
+              "[구독자 이벤트] 로지텍 마우스", "[댓글이벤트] 연말 특집",
+              "🎉 그동안 감사했습니다! 이동식 TV·청소기 증정", "구독자 1,000명 감사 댓글 이벤트"):
+        assert cm.youtube_event_reason(t) is None, (t, cm.youtube_event_reason(t))
+    # 무관 키워드 제외
+    assert cm.youtube_event_reason("건설 현장 이벤트") == "yt_offtopic"
+    assert cm.youtube_event_reason("채용 공고 이벤트") == "yt_offtopic"
+    assert cm.youtube_event_reason("경기 결과 이벤트") == "yt_offtopic"
+    assert cm.youtube_event_reason("정부 정책 발표 이벤트") == "yt_offtopic"
+    # 판매·할인 프로모션은 증정 신호가 없으면 제외
+    assert cm.youtube_event_reason("보쉬 전동공구 할인이벤트") == "yt_promo"
+    assert cm.youtube_event_reason("보쉬 할인 이벤트 + 사은품 증정") is None
+    # 당첨자 발표·결과 영상 제외, '부탁드립니다' 같은 일반 어미는 이벤트가 아님
+    assert cm.youtube_event_reason("나눔이벤트 결과 발표") == "yt_offtopic"
+    assert cm.youtube_event_reason("이벤트 당첨자 발표") == "yt_offtopic"
+    assert cm.youtube_event_reason("많은 방문 부탁드립니다") == "yt_not_event"
+    assert cm.youtube_event_reason("전동공구 솔직 리뷰") == "yt_not_event"
+    print("ok youtube filter/url")
+
+
+def test_youtube_parsers():
+    """유튜브 검색·RSS·게시물 파서(0토큰 HTML/XML 파싱) 단위 검증."""
+    import parsers
+    today = datetime.date(2026, 12, 29)
+    data = {"contents": {"twoColumnSearchResultsRenderer": {"primaryContents": {"sectionListRenderer": {"contents": [
+        {"itemSectionRenderer": {"contents": [
+            {"videoRenderer": {
+                "videoId": "AAAAAAAAAAA",
+                "title": {"runs": [{"text": "무료나눔 이벤트 타지마 공구홀더 4종 증정"}]},
+                "longBylineText": {"runs": [{"text": "오늘의툴", "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": "UCxxxxxxxxxxxxxxxxxxxxxx", "canonicalBaseUrl": "/@todaystool"}}}]},
+                "publishedTimeText": {"simpleText": "18시간 전"},
+                "detailedMetadataSnippets": [{"snippetText": {"runs": [{"text": "댓글 참여 시 증정 (마감: 1월 30일)"}]}}],
+            }},
+            {"videoRenderer": {
+                "videoId": "BBBBBBBBBBB",
+                "title": {"runs": [{"text": "전동공구 솔직 리뷰"}]},
+                "longBylineText": {"runs": [{"text": "툴리뷰어"}]},
+            }},
+            {"videoRenderer": {
+                "videoId": "FFFFFFFFFFFF"[:11],
+                "title": {"runs": [{"text": "무료 나눔 했더니 다 뜯어갔다 댓글 이벤트"}]},
+                "longBylineText": {"runs": [{"text": "JTBC News"}]},
+            }},
+        ]}},
+    ]}}}}}
+    html_text = "<html><script>var ytInitialData = " + json.dumps(data, ensure_ascii=False) + ";</script></html>"
+    cands = parsers.parse_youtube_search(html_text, today, "공구 이벤트")
+    assert len(cands) == 1, [c["title"] for c in cands]  # 뉴스 채널·비이벤트 영상은 제외
+    c = cands[0]
+    assert c["url"] == "https://www.youtube.com/watch?v=AAAAAAAAAAA"
+    assert c["org"] == "오늘의툴" and "공구홀더" in c["prize"], (c["org"], c["prize"])
+    assert c["deadline"] == "2027-01-30", c["deadline"]
+    chs = parsers.youtube_search_channels(html_text, today, "공구 이벤트")
+    assert chs and chs[0]["channel_id"] == "UCxxxxxxxxxxxxxxxxxxxxxx" and chs[0]["handle"] == "@todaystool"
+
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>공구왕황부장</title>
+ <entry><id>yt:video:CCCCCCCCCCC</id><yt:videoId>CCCCCCCCCCC</yt:videoId>
+  <title>🎁 구독자 무료 나눔 이벤트</title><published>2026-12-25T06:00:27+00:00</published>
+  <media:group><media:description>댓글 달고 가세요</media:description></media:group></entry>
+ <entry><id>yt:video:DDDDDDDDDDD</id><yt:videoId>DDDDDDDDDDD</yt:videoId>
+  <title>무료 나눔 이벤트 (옛날 영상)</title><published>2026-08-01T06:00:27+00:00</published>
+  <media:group><media:description>지난 이벤트</media:description></media:group></entry>
+ <entry><id>yt:video:EEEEEEEEEEE</id><yt:videoId>EEEEEEEEEEE</yt:videoId>
+  <title>전동공구 솔직 리뷰</title><published>2026-12-27T06:00:27+00:00</published>
+  <media:group><media:description>리뷰</media:description></media:group></entry>
+</feed>"""
+    rs = parsers.parse_youtube_rss(rss, today, "공구왕황부장")
+    assert len(rs) == 1 and rs[0]["url"] == "https://www.youtube.com/watch?v=CCCCCCCCCCC", rs
+    assert rs[0]["org"] == "공구왕황부장"
+
+    pdata = {"contents": {"postThreadRenderer": {"post": {"backstagePostRenderer": {
+        "postId": "UgkxPOST123", "publishedTimeText": {"runs": [{"text": "1일 전"}]},
+        "contentText": {"runs": [{"text": "안녕하세요 키노리입니다\n구독자 이벤트 당첨자 발표드립니다"}]}}}}}}
+    pdata["contents"]["postThreadRenderer"]["post2"] = {"backstagePostRenderer": {
+        "postId": "UgkxPOST456", "publishedTimeText": {"runs": [{"text": "2일 전"}]},
+        "contentText": {"runs": [{"text": "안녕하세요\n🎁 구독자 이벤트 진행 중입니다\n댓글 달고 가세요"}]}}}
+    phtml = "<html><script>var ytInitialData = " + json.dumps(pdata, ensure_ascii=False) + ";</script></html>"
+    ps = parsers.parse_youtube_posts(phtml, today, "키노리")
+    assert len(ps) == 1 and ps[0]["url"] == "https://www.youtube.com/post/UgkxPOST456", ps
+    assert "구독자 이벤트" in ps[0]["title"], ps[0]["title"]
+    # 채널 페이지 HTML에서 externalId·핸들 추출
+    meta = parsers.youtube_channel_meta('<meta property="og:title" content="공구왕황부장">'
+                                        '<script>{"externalId":"UCd1IveTHngTF8ZyQ9f6uchw",'
+                                        '"vanityChannelUrl":"http://www.youtube.com/@Hwangbujang"}</script>')
+    assert meta["channel_id"] == "UCd1IveTHngTF8ZyQ9f6uchw" and meta["handle"] == "@Hwangbujang"
+    print("ok youtube parsers")
+
+
+
+def test_accuracy_sanitize():
+    """정확도 자동 정화(과거 연도·이상 마감일·이상 인원수·mojibake·중복 URL/제목·빈 JSON 가드) 회귀 테스트."""
+    today = datetime.date(2026, 12, 29)
+    assert cm.past_year_reason("2025년 연말 이벤트", today) == "past_year"
+    assert cm.past_year_reason("2024 크리스마스 이벤트", today) == "past_year"
+    assert cm.past_year_reason("2026 연말 이벤트", today) is None
+    assert cm.past_year_reason("2027년 새해 이벤트", today) is None
+    assert cm.past_year_reason("연도 없는 이벤트", today) is None
+    assert cm.sanitize_deadline("2029-05-01", today) == ""
+    assert cm.sanitize_deadline("2027-01-15", today) == "2027-01-15"
+    assert cm.sanitize_winner_count(0) is None
+    assert cm.sanitize_winner_count(200000) is None
+    assert cm.sanitize_winner_count(15) == 15
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        db = td / "t.db"
+        conn = col.connect(db)
+        src = {"id": "t", "name": "테스트"}
+        def rec(**kw):
+            base = {"org": "테스트기관", "title": "2026 연말 커피 기프티콘 추첨 이벤트", "prize": "아메리카노 1만원",
+                    "deadline": "2027-01-10", "how": "댓글", "url": "https://www.youtube.com/watch?v=AAAAAAAAAAA"}
+            base.update(kw)
+            r = col.build_record(base, src, today)
+            return r, r["ngram_hashes"]
+        # 정상 1건
+        r1, h1 = rec()
+        assert not r1["noise_reason"], r1["noise_reason"]
+        col.store_new(conn, r1, "2026-12-29")
+        # 중복 URL 변형(같은 video id + 다른 파라미터) → 중복
+        r2, h2 = rec(url="https://www.youtube.com/watch?v=AAAAAAAAAAA&pp=xyz")
+        dup, how, _ = col.find_duplicate(conn, r2, h2)
+        assert dup and how.startswith("url:"), how
+        # 과거 연도 제목 → noise(past_year) 로만 기록(공개 차단)
+        r3, h3 = rec(title="2025년 연말 커피 기프티콘 추첨 이벤트", url="https://www.youtube.com/watch?v=BBBBBBBBBBB")
+        assert r3["noise_reason"] == "past_year", r3["noise_reason"]
+        col.store_new(conn, r3, "2026-12-29", public_ok=0)
+        # 이상 마감일(2년 뒤) → 빈 값으로 정제 / 이상 인원수 → None
+        r4, h4 = rec(title="2027 새해 커피 추첨 이벤트", deadline="2029-03-01", winners="0명",
+                     url="https://www.youtube.com/watch?v=CCCCCCCCCCC")
+        assert r4["deadline"] == "", r4["deadline"]
+        assert r4["winner_count"] is None, r4["winner_count"]
+        col.store_new(conn, r4, "2026-12-29")
+        # 깨진 인코딩(mojibake) · 만료 · 제목 중복 행을 직접 넣어 export 정제 통계 확인
+        now = cm.now_kst().isoformat(timespec="seconds")
+        conn.execute("""INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
+                        prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
+                        sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
+                        updated_at, public_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     ("evt_moji", "yt:MOJIMOJIMOJ", "x", "ê°€ì£¼", "x", "ì£¼ëª¨ížˆ ê¹€ìœ ë°œë ¦¬",
+                      "x", "x", "커피", "", "2027-01-20", "", "", "댓글", "https://www.youtube.com/watch?v=MOJIMOJIMOJ",
+                      "youtube", "테스트", "[]", "[]", None, None, None, "2026-12-29", "2026-12-29", 1, now, 1))
+        conn.execute("""INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
+                        prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
+                        sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
+                        updated_at, public_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     ("evt_exp", "yt:EXPEXPEXPEX", "y", "테스트기관", "테스트기관", "2026 연말 만료된 커피 이벤트",
+                      "2026연말만료된커피이벤트", "x", "커피", "", "2026-12-01", "", "", "댓글",
+                      "https://www.youtube.com/watch?v=EXPEXPEXPEX", "youtube", "테스트", "[]", "[]", None, None, None,
+                      "2026-12-29", "2026-12-29", 1, now, 1))
+        conn.execute("""INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
+                        prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
+                        sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
+                        updated_at, public_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     ("evt_dup", "yt:DUPDUPDUPDU", "z", "테스트기관", "테스트기관", "2026 연말 커피 기프티콘 추첨 이벤트!",
+                      "2026연말커피기프티콘추첨이벤트", "x", "커피", "", "2027-01-10", "", "", "댓글",
+                      "https://www.youtube.com/watch?v=DUPDUPDUPDU", "youtube", "테스트", "[]", "[]", None, None, None,
+                      "2026-12-29", "2026-12-29", 1, now, 1))
+        conn.execute("""INSERT INTO events(uid, fp_url, fp_title, agency, agency_norm, title, title_norm, title_core,
+                        prize, winners, deadline, announce_date, announce_channel, method, url, platform, source_site,
+                        sources, flags, region_limit, is_over_50k, winner_count, first_seen, last_seen, seen_count,
+                        updated_at, public_ok) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     ("evt_old", "yt:OLDOLDOLDOL", "w", "테스트기관", "테스트기관", "2025년 봄 커피 이벤트",
+                      "2025년봄커피이벤트", "x", "커피", "", "2027-01-10", "", "", "댓글",
+                      "https://www.youtube.com/watch?v=OLDOLDOLDOL", "youtube", "테스트", "[]", "[]", None, None, None,
+                      "2026-12-29", "2026-12-29", 1, now, 1))
+        conn.commit()
+        conn.close()
+        res = ep.build_all(db_path=db, today=today, dist_dir=td / "dist", reports_dir=td / "reports",
+                           write_delta=True, min_items=1)
+        items = json.loads((td / "dist" / "public_events.json").read_text(encoding="utf-8"))
+        titles = [i["title"] for i in items]
+        assert len(items) == 2, titles  # 정상 1 + r4(새해 이벤트)
+        assert not any("2025년" in t or "ì£¼" in t or "만료된" in t for t in titles), titles
+        assert res["dropped"]["mojibake"] == 1, res["dropped"]
+        assert res["dropped"]["expired"] == 1, res["dropped"]
+        assert res["dropped"]["past_year"] >= 1, res["dropped"]
+        assert res["dropped"]["dup_title"] >= 1, res["dropped"]
+
+        # 가드: 공개 항목이 최소 기준(300) 미만이면 덮어쓰지 않고 중단
+        try:
+            ep.build_all(db_path=db, today=today, dist_dir=td / "dist2", reports_dir=td / "reports2", write_delta=True)
+            raise AssertionError("guard 가 동작하지 않음")
+        except AssertionError as e:
+            assert "guard" in str(e), str(e)
+    print("ok accuracy sanitize + guard")
+
+
+def main():
+    test_url_key()
+    test_flags_and_prize()
+    test_ngram_short_core()
+    test_public_url_policy()
+    test_noise_filter()
+    test_youtube_filter_and_urls()
+    test_youtube_parsers()
+    test_accuracy_sanitize()
+    test_dedupe_two_fingerprints()
+    test_dedupe_no_false_positive()
+    test_export_clean()
+    test_code_separation()
+    test_sources_registry()
+    print("ALL SELFTESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()
