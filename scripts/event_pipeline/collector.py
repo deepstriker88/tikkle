@@ -592,28 +592,32 @@ def yt_scan_put(conn, video_id: str, channel_id: str, published: str, verdict: s
 def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_budget: dict) -> tuple:
     """3단: 시청 페이지 1회로 고정댓글(있으면) + 한국어 자막(있으면)을 확인한다.
 
-    반환: (stage, snippet). 매칭되면 stage="comment"/"caption", 아니면 ("", "").
-    요청 예산(yt_budget)과 3단 전용 상한(detail_budget)을 넘으면 아무것도 하지 않는다.
+    반환: (stage, snippet, finished).
+      · 매칭되면 stage="comment"/"caption" · 아니면 ("", "", finished).
+      · finished=False 는 요청 실패·예산 소진 등 '미완료' — 이 경우 collector 는 verdict 를 저장하지 않아
+        다음 실행에서 재시도한다(일시적 실패를 '이벤트 없음'으로 굳히지 않는다).
     """
     vid = item["video_id"]
     if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
-        return "", ""
+        return "", "", False
     try:
         r = _yt_get(session, f"https://www.youtube.com/watch?v={vid}", {"hl": "ko", "gl": "KR"},
                     args, last_req, budget)
     except YTBudgetExceeded:
-        return "", ""
+        return "", "", False
     except Exception:
-        return "", ""
+        return "", "", False
     detail_budget["used"] += 1
     if r.status_code != 200:
-        return "", ""
+        return "", "", False
     meta = parsers.youtube_watch_meta(decode_body(r))
     title = item["title"]
+    finished = True
     # ① 고정댓글 — InnerTube /youtubei/v1/next POST 1회
     tok = meta.get("comments_token") or ""
-    if (tok and meta.get("api_key") and budget["requests"] < budget["max"]
-            and detail_budget["used"] < detail_budget["max"]):
+    if tok and meta.get("api_key"):
+        if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
+            return "", "", False
         wait = args.yt_delay - (time.time() - last_req[0])
         if wait > 0:
             time.sleep(wait)
@@ -633,26 +637,32 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
                 if pinned:
                     hit = cm.youtube_hidden_event_match(title, pinned)
                     if hit:
-                        return "comment", hit
+                        return "comment", hit, True
+            else:
+                finished = False
         except Exception:
-            pass
-    # ② 한국어 자막(timedtext) — 있으면 1회
+            finished = False
+    # ② 한국어 자막(timedtext) — 있으면 1회 (자막은 길어서 20,000자까지 본다)
     curl = meta.get("caption_url") or ""
-    if curl and budget["requests"] < budget["max"] and detail_budget["used"] < detail_budget["max"]:
+    if curl:
+        if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
+            return "", "", False
         try:
             r2 = _yt_get(session, curl, {}, args, last_req, budget)
             detail_budget["used"] += 1
             if r2.status_code == 200:
                 cap = parsers.youtube_caption_text(decode_body(r2))
                 if cap:
-                    hit = cm.youtube_hidden_event_match(title, cap)
+                    hit = cm.youtube_hidden_event_match(title, cap, max_len=20000)
                     if hit:
-                        return "caption", hit
+                        return "caption", hit, True
+            else:
+                finished = False
         except YTBudgetExceeded:
-            pass
+            return "", "", False
         except Exception:
-            pass
-    return "", ""
+            finished = False
+    return "", "", finished
 
 
 def collect_youtube_channels(session, src, today, args, last_req, budget, watch, conn=None):
@@ -677,7 +687,7 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
     detail_budget = {"used": 0, "max": int(getattr(args, "yt_detail_max_requests", 150))}
     pending = []  # 3단 대기: (published, item)
     hstats = {"desc_hits": 0, "comment_hits": 0, "caption_hits": 0, "scan_cached": 0,
-              "detail_videos": 0, "detail_requests": 0, "skipped_old": 0}
+              "detail_videos": 0, "detail_requests": 0, "skipped_old": 0, "detail_retry": 0}
     for idx, ch in enumerate(channels):
         if budget["requests"] >= budget["max"]:
             break
@@ -773,7 +783,7 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
                 break
             hstats["detail_videos"] += 1
             before = budget["requests"]
-            stage, hit = _yt_detail_probe(session, it, args, last_req, budget, detail_budget)
+            stage, hit, finished = _yt_detail_probe(session, it, args, last_req, budget, detail_budget)
             hstats["detail_requests"] += budget["requests"] - before
             vid = it["video_id"]
             if stage and hit:
@@ -781,8 +791,11 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
                 cands.append(parsers.youtube_video_candidate(it, today, stage, hit))
                 if not args.dry_run:
                     yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "event", stage, hit)
-            elif not args.dry_run:
+            elif finished and not args.dry_run:
+                # 완전히 확인한 영상만 '이벤트 없음'으로 기록 — 실패·예산 소진(미완료)은 다음 실행 재시도
                 yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "none", "", "")
+            else:
+                hstats["detail_retry"] += 1
     if watch.get("dirty") and not args.dry_run:
         save_youtube_channels(Path(args.youtube_channels), watch)
     stats = {"requests": budget["requests"] - start, "channels_total": len(channels), "channels_ok": ok,
@@ -791,7 +804,7 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
              "hidden_desc": hstats["desc_hits"], "hidden_comment": hstats["comment_hits"],
              "hidden_caption": hstats["caption_hits"], "hidden_cached": hstats["scan_cached"],
              "detail_videos": hstats["detail_videos"], "detail_requests": hstats["detail_requests"],
-             "skipped_old": hstats["skipped_old"]}
+             "detail_retry": hstats["detail_retry"], "skipped_old": hstats["skipped_old"]}
     return cands, stats
 
 

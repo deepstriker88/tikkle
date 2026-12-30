@@ -1039,7 +1039,8 @@ def youtube_video_candidate(item: dict, today, stage: str = "title", snippet: st
         how=_YT_STAGE_HOW.get(stage, _YT_HOW_VIDEO),
         url=item["url"], channel="유튜브", media_hint="유튜브이벤트",
         note=clean(f"채널 RSS · 게시:{item['published']} · {label} 매칭"),
-        extra_flags=cm.detect_flags(f"{title} {snip}"),
+        # 참여 조건 플래그(구매 인증·회원가입 등)는 설명란 전체에서도 잡는다(매칭 조각에 없을 수 있음)
+        extra_flags=cm.detect_flags(f"{title} {desc} {snip}"),
     )
 
 
@@ -1130,6 +1131,12 @@ def youtube_watch_meta(text: str) -> dict:
     return out
 
 
+def _yt_multiline(s: str) -> str:
+    """줄바꿈은 유지하고 각 줄의 공백만 정리 — 줄 단위 이벤트 매칭(고정댓글)용."""
+    return "\n".join(" ".join(ln.split()) for ln in str(s or "").replace("\r", "\n").split("\n")
+                     if ln.strip())
+
+
 def youtube_pinned_comment(data) -> str:
     """InnerTube /youtubei/v1/next (댓글 continuation) 응답에서 고정댓글 본문만 추출."""
     if isinstance(data, str):
@@ -1158,7 +1165,7 @@ def youtube_pinned_comment(data) -> str:
             # 구형 구조: comment.commentRenderer + pinnedCommentBadge
             cr = (ctr.get("comment") or {}).get("commentRenderer") or {}
             if isinstance(cr, dict) and cr.get("pinnedCommentBadge"):
-                txt = clean(_yt_runs(cr.get("contentText")))
+                txt = _yt_multiline(_yt_runs(cr.get("contentText")))
                 if txt:
                     return txt
             vm = ((ctr.get("commentViewModel") or {}).get("commentViewModel") or {})
@@ -1172,7 +1179,7 @@ def youtube_pinned_comment(data) -> str:
         if isinstance(pe, dict):
             t = (((pe.get("properties") or {}).get("content") or {}).get("content") or "")
             if t:
-                return clean(t)
+                return _yt_multiline(t)
     return ""
 
 
