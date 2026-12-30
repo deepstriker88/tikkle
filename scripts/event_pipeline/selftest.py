@@ -749,6 +749,81 @@ def test_ssalmuk_parsers():
     print("ok ssalmuk parsers")
 
 
+def test_anti_scrape_compromise():
+    """무단 파싱 방지 절충안 — robots.txt 차단/허용 · llms.txt·rss.xml 최신 20건 요약 + tikkle 링크만 · 레이더 RSS 무영향."""
+    import re
+    import xml.etree.ElementTree as ET
+    import build_public_site as bps
+    base = "https://deepstriker88.github.io/tikkle/"
+
+    def make_ev(i, agency=None):
+        return {"id": f"evt_as_{i:03d}", "platform": "instagram", "agency": agency or f"기관{i}",
+                "title": f"이벤트 제목 {i}", "prize": "커피 기프티콘", "winner_count": 10,
+                "deadline": "2026-12-30", "d_day": 0, "announcement_date": None,
+                "announcement_channel": "공지", "method_summary": "댓글 참여", "is_over_50k": False,
+                "requires_login": False, "requires_tag": False, "requires_story": False,
+                "requires_fee": False, "region_limit": None,
+                "official_url": f"https://example.com/event/{i}",
+                "updated_at": f"2026-12-30T09:{i % 60:02d}:00+09:00",
+                "participants": None, "competition": None, "competition_source": None}
+
+    # 25건(레이더 조건 충족) → rss.xml 은 20건만, 레이더 RSS 는 25건 그대로
+    # 기관명에 공식 기관 용어(한국공항공사)가 있어도 요약 줄(이벤트 사실)이면 허용된다.
+    evs = [make_ev(i) for i in range(25)]
+    evs[-1]["agency"] = "한국공항공사"
+    evs[-1]["updated_at"] = "2026-12-30T09:59:00+09:00"  # top 20 안에 들어오게
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        src = td / "events.json"
+        src.write_text(json.dumps(evs, ensure_ascii=False), encoding="utf-8")
+        out = td / "site"
+        res = bps.build(source=src, out_dir=out, deny_path=bps.DENYLIST_PATH, base_url=base, min_events=1)
+        assert res["ok"] is True and res["rss_items"] == bps.RSS_SUMMARY_LIMIT == 20, res
+        assert bps.RSS_SUMMARY_LIMIT == 20 and bps.RADAR_RSS_LIMIT == 100
+
+        # 1) robots.txt — /data/ 벌크·학습 수집 봇 차단, 홈·llms.txt·rss.xml 허용
+        robots = (out / "robots.txt").read_text(encoding="utf-8")
+        assert "User-agent: *" in robots and "Disallow: /data/" in robots, robots
+        assert "Disallow: /data/public_events.json" in robots and "Disallow: /data/events.json" in robots
+        for bot in ("Bytespider", "CCBot", "GPTBot"):
+            assert f"User-agent: {bot}\nDisallow: /" in robots, bot
+        star_block = robots.split("User-agent: *", 1)[1].split("\n\n", 1)[0]
+        assert "Allow: /" in star_block and "llms.txt" not in star_block and "rss.xml" not in star_block, star_block
+
+        # 2) llms.txt — 최신 20건 요약 + tikkle 페이지만, 전체 JSON/원문 직링크 없음
+        llms = (out / "llms.txt").read_text(encoding="utf-8")
+        bullets = [ln for ln in llms.splitlines() if ln.startswith("- [") and "마감 " in ln]
+        assert len(bullets) == 20, len(bullets)
+        assert "data/" not in llms and "official_url" not in llms and "example.com" not in llms, llms
+        assert base in llms and "한국공항공사" in llms, llms
+        for u in re.findall(r"https?://[^\s)]+", llms):
+            assert u.startswith(base) or u.startswith(bps.ISSUES_URL), u
+
+        # 3) rss.xml — 20건 · 아이템 링크는 tikkle 페이지 · 설명에 원문 직링크/경품 없음
+        root = ET.fromstring((out / "rss.xml").read_text(encoding="utf-8"))
+        ch = root.find("channel")
+        items = ch.findall("item")
+        assert len(items) == 20, len(items)
+        rss_text = ET.tostring(root, encoding="unicode")
+        assert "example.com" not in rss_text and "원문:" not in rss_text, rss_text[:500]
+        for it in items:
+            assert (it.findtext("link") or "").strip() == base, it.findtext("link")
+            d = it.findtext("description") or ""
+            assert "기관:" in d and "유형:" in d and "마감:" in d and "http" not in d, d
+
+        # 4) 레이더 RSS(data/rss_radar.xml)는 기존 그대로(25건 · 공식 원문 링크)
+        rroot = ET.fromstring((out / "data" / "rss_radar.xml").read_text(encoding="utf-8"))
+        ritems = rroot.find("channel").findall("item")
+        assert len(ritems) == 25, len(ritems)
+        assert any((it.findtext("link") or "").startswith("https://example.com/event/") for it in ritems)
+        assert "원문: https://example.com/event/" in ET.tostring(rroot, encoding="unicode")
+
+        # 5) meta.files 에 robots.txt 등록
+        meta = json.loads((out / "data" / "meta.json").read_text(encoding="utf-8"))
+        assert meta["files"]["robots"] == "robots.txt"
+    print("ok anti-scrape compromise")
+
+
 def main():
     test_url_key()
     test_flags_and_prize()
@@ -766,6 +841,7 @@ def main():
     test_codex_pr1_review_6_regressions()
     test_codex_p2_review_4_regressions()
     test_ssalmuk_parsers()
+    test_anti_scrape_compromise()
     print("ALL SELFTESTS PASSED")
 
 

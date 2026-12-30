@@ -17,7 +17,7 @@
 
 1. https://deepstriker88.github.io/tikkle/ 을 엽니다(가입·앱 설치 불필요).
 2. 카드에서 마감일과 조건을 확인한 뒤 `원문 보기`로 공식 이벤트에 응모합니다.
-3. 자동으로 쓰려면 `data/events.json` · `rss.xml` · `data/rss_radar.xml` · `llms.txt`를 읽으면 됩니다.
+3. 자동으로 쓰려면 `rss.xml`(최신 20건 요약) · `llms.txt`를 읽습니다. 전체 데이터는 사이트 화면·공개 API v1 스키마 기준이며, 대량 크롤링·재배포는 금지합니다(아래 수집 정책).
 
 ## 데이터 경로
 
@@ -33,6 +33,15 @@
 | AI·봇용 안내서 | https://deepstriker88.github.io/tikkle/llms.txt |
 
 스키마·갱신 일정 등 자세한 안내는 `llms.txt`를 참고하세요.
+
+## 수집·스크래핑 정책 (무단 대량 파싱 방지 절충안)
+
+검색·요약(AI 인용) 유입은 살리고, 벌크 원본 복제와 학습·대량 수집 봇은 줄이는 절충안을 적용했습니다.
+
+- **`robots.txt`** — `/data/` 벌크 원본 경로(`public_events.json`·`events.json` 등)와 학습·대량 수집 봇(`Bytespider`·`CCBot`·`GPTBot`·`ClaudeBot` 등)을 차단합니다. 메인 페이지 `/`, `llms.txt`, `rss.xml`은 검색·요약 유입용으로 열어 둡니다.
+- **`llms.txt` · `rss.xml`** — 최신 20건 요약(유형·제목·기관·마감일)과 tikkle 페이지 주소만 내보내며, 외부 이벤트 원문 직링크·전체 JSON 덤프는 넣지 않습니다.
+- **`data/rss_radar.xml`(0토큰 레이더)** — 기존 그대로(100건·공식 원문 링크) 유지하며, `/data/` 로봇 차단으로 크롤러 유입과 분리합니다.
+- **실질 차단(Cloudflare 무료 WAF·Rate-Limit·Bot Fight Mode)** — GitHub Pages 정적 호스팅의 한계와 5분 연결 방법은 [`docs/ANTI_SCRAPE_CLOUDFLARE.md`](docs/ANTI_SCRAPE_CLOUDFLARE.md)를 보세요.
 
 ## 후원
 

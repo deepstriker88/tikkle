@@ -1,0 +1,68 @@
+# tikkle (티끌모아) robots.txt — 무단 대량 파싱 방지 절충안
+# 검색·요약 유입용(/, /llms.txt, /rss.xml)은 허용하고, 벌크 원본(/data/)과 학습·대량 수집 봇은 차단합니다.
+# 정적 GitHub Pages 한계와 실차단(Cloudflare 무료 WAF·Rate-Limit): docs/ANTI_SCRAPE_CLOUDFLARE.md
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: Amazonbot
+Disallow: /
+
+User-agent: meta-externalagent
+Disallow: /
+
+User-agent: FacebookBot
+Disallow: /
+
+User-agent: cohere-ai
+Disallow: /
+
+User-agent: Diffbot
+Disallow: /
+
+User-agent: ImagesiftBot
+Disallow: /
+
+User-agent: Omgilibot
+Disallow: /
+
+User-agent: PanguBot
+Disallow: /
+
+User-agent: Scrapy
+Disallow: /
+
+User-agent: DataForSeoBot
+Disallow: /
+
+User-agent: Webzio-Extended
+Disallow: /
+
+User-agent: *
+Allow: /
+Disallow: /data/
+Disallow: /data/public_events.json
+Disallow: /data/events.json
+Disallow: /scripts/
+Disallow: /mcp/

@@ -9,9 +9,10 @@
 
 산출물:
   public_site/index.html                    사람용 반응형 웹 페이지 1장 (순수 HTML+CSS+JS, 외부 CDN 0)
-  public_site/llms.txt                      AI·봇용 안내서 (10~20줄)
-  public_site/rss.xml                       RSS 2.0 (마감 임박·최신 상위 100건)
-  public_site/data/rss_radar.xml            0토큰 레이더 RSS 2.0 (data/radar.json 항목)
+  public_site/llms.txt                      AI·봇용 요약 안내서 (최신 20건 요약 + tikkle 페이지 주소만 · 10~40줄)
+  public_site/rss.xml                       RSS 2.0 요약 (최신 20건 · tikkle 페이지 주소만 · 원문 직링크 없음)
+  public_site/robots.txt                    크롤링 규칙 (/data/ 벌크 차단 · 학습/대량 수집 봇 차단 · 홈·llms.txt·rss.xml 허용)
+  public_site/data/rss_radar.xml            0토큰 레이더 RSS 2.0 (data/radar.json 항목 · 기존 그대로 100건)
   public_site/data/events.json              전체 이벤트 (정규화)
   public_site/data/instagram.json           매체별 분할
   public_site/data/youtube.json
@@ -54,6 +55,25 @@ ISSUES_URL = "https://github.com/deepstriker88/tikkle/issues"
 DEFAULT_BASE_URL = "https://deepstriker88.github.io/tikkle/"
 # 산출물에 남으면 안 되는 자리표시자 (빌드 단계에서 assert)
 FORBIDDEN_PLACEHOLDERS = ("[연락처 자리표시자]", "tikkle.example.com")
+
+# ── 무단 대량 파싱 방지 절충안 (검색·요약 유입은 유지, 벌크 복제는 억제) ──
+# * llms.txt · rss.xml : 최신 20건 "요약(제목·마감일·기관·유형)" + tikkle 페이지 주소만.
+#   외부 이벤트 원문 직링크·전체 JSON 덤프는 넣지 않는다.
+# * data/rss_radar.xml(0토큰 레이더)은 기존 기능 그대로 100건·공식 원문 링크 유지.
+# * robots.txt : /data/ 벌크 경로와 학습·대량 수집 봇을 차단, 홈 · llms.txt · rss.xml 은 허용.
+# * 정적 GitHub Pages 한계와 실차단(Cloudflare 무료 WAF·Rate-Limit)은 docs/ANTI_SCRAPE_CLOUDFLARE.md.
+RSS_SUMMARY_LIMIT = 20
+RADAR_RSS_LIMIT = 100
+LLMS_MIN_LINES, LLMS_MAX_LINES = 10, 40
+# 학습·대량 수집 봇(Disallow: /). 검색·인용 유입용 봇(Googlebot·Bingbot·OAI-SearchBot·ChatGPT-User 등)은 막지 않는다.
+BLOCKED_BOTS = (
+    "Bytespider", "CCBot", "GPTBot", "ClaudeBot", "Claude-Web", "anthropic-ai",
+    "Google-Extended", "Applebot-Extended", "Amazonbot", "meta-externalagent",
+    "FacebookBot", "cohere-ai", "Diffbot", "ImagesiftBot", "Omgilibot",
+    "PanguBot", "Scrapy", "DataForSeoBot", "Webzio-Extended",
+)
+# robots.txt 에서 명시적으로 차단하는 벌크 원본 경로
+ROBOTS_BULK_PATHS = ("/data/", "/data/public_events.json", "/data/events.json", "/scripts/", "/mcp/")
 
 PLATFORMS = ("instagram", "youtube", "blog", "survey")
 PLATFORM_KO = {"instagram": "인스타", "youtube": "유튜브", "blog": "블로그", "survey": "설문·퀴즈"}
@@ -280,8 +300,10 @@ def build_radar(events: list[dict], generated_at: str) -> dict:
     }
 
 
-def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
-    """public_site/ 전 파일 재검사: 개인정보·내부 규정·전화·이메일 0건 + org 용어 위치 제한 + JSON/XML 파싱."""
+def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int, base_url: str | None = None,
+                     radar_rss_limit: int = RADAR_RSS_LIMIT) -> dict:
+    """public_site/ 전 파일 재검사: 개인정보·내부 규정·전화·이메일 0건 + org 용어 위치 제한 + JSON/XML 파싱
+    + 무단 파싱 방지 절충안(robots.txt · llms.txt · rss.xml 요약 정책) 검증."""
     problems: list[str] = []
     json_files = 0
     rss_items = 0
@@ -342,10 +364,12 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
             its = ch.findall("item")
             if path.name == "rss.xml":
                 rss_items = len(its)
+                if len(its) > rss_limit:
+                    problems.append(f"{rel}: items {len(its)} > {rss_limit}")
             else:
                 radar_rss_items = len(its)
-            if len(its) > rss_limit:
-                problems.append(f"{rel}: items {len(its)} > {rss_limit}")
+                if len(its) > radar_rss_limit:
+                    problems.append(f"{rel}: items {len(its)} > {radar_rss_limit}")
             for it in its:
                 for tag in ("title", "link", "guid", "category", "pubDate"):
                     el = it.find(tag)
@@ -354,8 +378,54 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
                 desc = it.find("description")
                 if desc is None or not (desc.text or "").strip():
                     problems.append(f"{rel}: item missing description")
+            if path.name == "rss.xml":
+                # 절충안: rss.xml 아이템 링크는 tikkle 페이지 주소만, 설명에 원문 직링크·URL 금지
+                for it in its:
+                    lnk = (it.findtext("link") or "").strip()
+                    if base_url and lnk != base_url:
+                        problems.append(f"{rel}: item link not tikkle page: {lnk[:60]}")
+                    desc_txt = it.findtext("description") or ""
+                    if "http" in desc_txt or "원문:" in desc_txt:
+                        problems.append(f"{rel}: item description leaks source link")
+                    if "기관:" not in desc_txt or "마감:" not in desc_txt:
+                        problems.append(f"{rel}: item description missing summary fields")
+        elif rel == "robots.txt":
+            # robots.txt: 홈·llms.txt·rss.xml 은 허용, /data/ 벌크와 학습·대량 수집 봇은 차단
+            for need in ("User-agent: *", "Disallow: /data/", "Disallow: /data/events.json",
+                         "Disallow: /data/public_events.json"):
+                if need not in text:
+                    problems.append(f"{rel}: missing {need}")
+            for bot in ("Bytespider", "CCBot", "GPTBot"):
+                if f"User-agent: {bot}\nDisallow: /" not in text:
+                    problems.append(f"{rel}: bot not blocked: {bot}")
+            star_block = text.split("User-agent: *", 1)[1].split("\n\n", 1)[0] if "User-agent: *" in text else ""
+            for line in star_block.splitlines():
+                if line.strip().lower().startswith("disallow:"):
+                    p = line.split(":", 1)[1].strip()
+                    if p in ("/", "/index.html", "/llms.txt", "/rss.xml") or any(ok in p for ok in ("llms.txt", "rss.xml")):
+                        problems.append(f"{rel}: disallows allowed path: {p}")
+        elif rel == "llms.txt":
+            # 절충안: 최신 요약 줄만 이벤트 사실(기관·제목) — 그 외 안내 문구에는 org 용어 금지
+            summary_lines = [ln for ln in text.splitlines() if ln.startswith("- [") and "마감 " in ln]
+            if not summary_lines or len(summary_lines) > rss_limit:
+                problems.append(f"{rel}: summary lines {len(summary_lines)} (1..{rss_limit})")
+            if "data/" in text or "official_url" in text:
+                problems.append(f"{rel}: references bulk data/official_url")
+            if base_url and base_url not in text:
+                problems.append(f"{rel}: missing tikkle page url")
+            for u in re.findall(r"https?://[^\s)]+", text):
+                u = u.rstrip(".,")
+                if (base_url and u.startswith(base_url)) or u.startswith(ISSUES_URL):
+                    continue
+                problems.append(f"{rel}: external url {u[:60]}")
+            for line in text.splitlines():
+                if line.startswith("- [") and "마감 " in line:
+                    continue
+                for w in deny.org_terms:
+                    if w in line:
+                        problems.append(f"{rel}: org:{w}")
         else:
-            # index.html · llms.txt 등: org 용어도 전면 금지
+            # index.html 등: org 용어도 전면 금지
             for w in deny.org_terms:
                 if w in text:
                     problems.append(f"{rel}: org:{w}")
@@ -368,35 +438,69 @@ def validate_out_dir(out_dir: Path, deny: Deny, rss_limit: int) -> dict:
 
 
 # ──────────────────────────────────────────────────────────────
+# robots.txt
+# ──────────────────────────────────────────────────────────────
+def build_robots() -> str:
+    """무단 파싱 방지 절충안 robots.txt — 홈 · llms.txt · rss.xml 은 열고 /data/ 벌크와 학습·수집 봇은 막는다."""
+    lines = [
+        "# tikkle (티끌모아) robots.txt — 무단 대량 파싱 방지 절충안",
+        "# 검색·요약 유입용(/, /llms.txt, /rss.xml)은 허용하고, 벌크 원본(/data/)과 학습·대량 수집 봇은 차단합니다.",
+        "# 정적 GitHub Pages 한계와 실차단(Cloudflare 무료 WAF·Rate-Limit): docs/ANTI_SCRAPE_CLOUDFLARE.md",
+        "",
+    ]
+    for bot in BLOCKED_BOTS:
+        lines += [f"User-agent: {bot}", "Disallow: /", ""]
+    lines += ["User-agent: *", "Allow: /"]
+    lines += [f"Disallow: {p}" for p in ROBOTS_BULK_PATHS]
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ──────────────────────────────────────────────────────────────
 # llms.txt
 # ──────────────────────────────────────────────────────────────
-def build_llms(events: list[dict], counts: dict, closing_count: int, generated_at: str) -> str:
-    n = len(events)
+def _one_line(v) -> str:
+    return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
+
+
+def _summary_line(ev: dict) -> str:
+    """요약 1줄: [유형] 제목 — 기관 · 마감일(D-n). 외부 원문 링크·경품·연락처는 넣지 않는다."""
+    kind = PLATFORM_KO.get(ev.get("platform"), ev.get("platform") or "유형 미표기")
+    title = _one_line(ev.get("title")) or "제목 미표기"
+    agency = _one_line(ev.get("agency")) or "기관 미표기"
+    deadline = ev.get("deadline")
+    dd = ev.get("d_day")
+    dl = (f"{deadline} (D-{dd})" if dd is not None else str(deadline)) if deadline else "미표기"
+    return f"- [{kind}] {title} — {agency} · 마감 {dl}"
+
+
+def build_llms(events: list[dict], base_url: str, generated_at: str, limit: int = RSS_SUMMARY_LIMIT) -> str:
+    """AI·봇용 요약 안내서 — 최신 limit건 요약 + tikkle 페이지 주소만(전체 JSON 덤프·외부 원문 직링크 없음)."""
+    base_url = base_url if base_url.endswith("/") else base_url + "/"
+    picks = select_rss_items(events, limit)
     lines = [
-        "# tikkle — 한국 공식 경품·이벤트 실시간 모음 피드",
-        "> 무료 공개 데이터 (AI·사람 공용). 공식 원문 링크와 사실 메타데이터만 수록합니다.",
+        "# tikkle (티끌모아) — 한국 공식 경품·이벤트 실시간 모음 피드 (요약 안내서)",
+        f"> 검색·요약 유입용입니다. 최신 {len(picks)}건 요약과 tikkle 페이지 주소만 제공하며, 전체 데이터·공식 원문 링크는 사이트에서 확인합니다.",
         "",
-        "## 데이터 경로 (이 파일 기준 상대 경로 · 각 JSON은 이벤트 객체 배열)",
-        f"- 전체: data/events.json ({n:,}건) · 매체별: data/instagram.json ({counts['instagram']:,}) · data/youtube.json ({counts['youtube']:,}) · data/blog.json ({counts['blog']:,}) · data/survey.json ({counts['survey']:,})",
-        f"- 마감 임박(D-0~D-3): data/closing_soon.json ({closing_count:,}건) · 메타: data/meta.json · RSS 2.0: rss.xml · 웹: index.html",
-        "- 0토큰 레이더(D-0~D-1·무로그인·무료·기프티콘/IT·공구·데스크): data/radar.json",
-        "- 스키마 추가: participants(관측 공개 댓글 수|null), competition(관측 경쟁률 '~1:N'|null — 비공개면 null), competition_source",
+        "## tikkle 페이지",
+        f"- 홈: {base_url}",
+        f"- RSS 요약: {base_url}rss.xml",
+        f"- 갱신: 매일 03:00 KST (UTC 18:00) 자동 갱신 · generated_at={generated_at}",
         "",
-        "## 스키마 (마감일 오름차순, 마감일 미표기 항목은 맨 뒤)",
-        "- id, platform(instagram|youtube|blog|survey), agency, title, prize, winner_count, deadline(YYYY-MM-DD|null), d_day(int|null, 0=당일 마감)",
-        "- announcement_date, announcement_channel, method_summary, is_over_50k(bool|null), requires_login, requires_tag, requires_story, requires_fee, region_limit, official_url, updated_at",
+        f"## 최신 {len(picks)}건 요약 (유형 · 제목 · 기관 · 마감일)",
+    ]
+    lines += [_summary_line(ev) for ev in picks]
+    lines += [
         "",
-        "## 갱신 주기",
-        f"- 매일 03:00 KST (UTC 18:00) 자동 갱신 · d_day는 갱신일 기준 · generated_at={generated_at}",
-        "",
-        "## 법적 안내",
-        "- 공식 원문 링크(official_url)와 사실 메타데이터만 수록하며 본문·이미지 재배포는 하지 않습니다. 응모 조건·기간은 official_url 원문에서 확인하세요.",
+        "## 이용 정책",
+        f"- 이 파일과 rss.xml 에는 최신 {limit}건 요약만 담고, 외부 이벤트 원문 직링크·전체 JSON 덤프는 넣지 않습니다.",
+        "- 전체 목록·공식 원문 링크는 tikkle 페이지에서 확인하세요. 대량 크롤링·재배포(복제)는 금지하며 robots.txt를 따릅니다.",
         f"- 수정·삭제 요청: {ISSUES_URL} (GitHub Issues) — 요청 시 즉시 해당 항목을 삭제합니다.",
     ]
     text = "\n".join(lines) + "\n"
     n_lines = len(text.splitlines())
-    if not (10 <= n_lines <= 20):
-        raise AssertionError(f"llms.txt 줄 수 {n_lines} (10~20줄이어야 함)")
+    if not (LLMS_MIN_LINES <= n_lines <= LLMS_MAX_LINES):
+        raise AssertionError(f"llms.txt 줄 수 {n_lines} ({LLMS_MIN_LINES}~{LLMS_MAX_LINES}줄이어야 함)")
     return text
 
 
@@ -414,7 +518,7 @@ def _rfc822(s: str | None) -> str | None:
     return dt.strftime("%a, %d %b %Y %H:%M:%S %z")
 
 
-def select_rss_items(events: list[dict], limit: int = 100) -> list[dict]:
+def select_rss_items(events: list[dict], limit: int = RSS_SUMMARY_LIMIT) -> list[dict]:
     """마감 임박(D-0~D-3, 마감 빠른 순) → 그 밖은 최신 updated_at 순."""
     closing = [e for e in events if e.get("d_day") is not None and 0 <= e["d_day"] <= 3]
     closing_ids = {id(e) for e in closing}
@@ -429,15 +533,27 @@ def select_rss_items(events: list[dict], limit: int = 100) -> list[dict]:
     return (closing + rest)[:limit]
 
 
-def build_rss(events: list[dict], base_url: str, generated_at: str, limit: int = 100) -> str:
+def build_rss(events: list[dict], base_url: str, generated_at: str, limit: int = RSS_SUMMARY_LIMIT,
+              summary_only: bool = False) -> str:
+    """RSS 2.0.
+
+    summary_only=True (rss.xml 요약 피드): 최신 limit건 요약(제목·마감일·기관·유형) + tikkle 페이지 주소만.
+      · item <link> = tikkle 페이지(base_url), description 에 원문 직링크 없음.
+    summary_only=False (data/rss_radar.xml 레이더): 기존 그대로 공식 원문 링크·경품·인원 포함.
+    """
     base_url = base_url if base_url.endswith("/") else base_url + "/"
     rss = ET.Element("rss", {"version": "2.0", "xmlns:atom": "http://www.w3.org/2005/Atom"})
     ch = ET.SubElement(rss, "channel")
     ET.SubElement(ch, "title").text = _xc("tikkle — 한국 공식 경품·이벤트 실시간 모음")
     ET.SubElement(ch, "link").text = _xc(base_url)
-    ET.SubElement(ch, "description").text = _xc(
-        "한국 공식 경품·이벤트를 마감 임박순으로 모은 무료 피드 · 공식 원문 링크·사실 메타데이터만 수록"
-    )
+    if summary_only:
+        ET.SubElement(ch, "description").text = _xc(
+            f"한국 공식 경품·이벤트 최신 {limit}건 요약 피드 · 전체 목록·공식 원문 링크는 tikkle 페이지에서 확인"
+        )
+    else:
+        ET.SubElement(ch, "description").text = _xc(
+            "한국 공식 경품·이벤트를 마감 임박순으로 모은 무료 피드 · 공식 원문 링크·사실 메타데이터만 수록"
+        )
     ET.SubElement(ch, "language").text = "ko"
     last = _rfc822(generated_at)
     if last:
@@ -450,7 +566,7 @@ def build_rss(events: list[dict], base_url: str, generated_at: str, limit: int =
     for ev in select_rss_items(events, limit):
         it = ET.SubElement(ch, "item")
         ET.SubElement(it, "title").text = _xc(ev["title"])
-        ET.SubElement(it, "link").text = _xc(ev["official_url"])
+        ET.SubElement(it, "link").text = _xc(base_url if summary_only else ev["official_url"])
         guid = ET.SubElement(it, "guid", {"isPermaLink": "false"})
         guid.text = _xc(ev["id"])
         ET.SubElement(it, "category").text = _xc(PLATFORM_KO.get(ev["platform"], ev["platform"]))
@@ -464,13 +580,21 @@ def build_rss(events: list[dict], base_url: str, generated_at: str, limit: int =
             dl = ev["deadline"] + (f" (D-{dd})" if dd is not None else "")
         else:
             dl = "미표기"
-        desc = " · ".join([
-            "기관: " + (ev.get("agency") or "미표기"),
-            "경품: " + (ev.get("prize") or "미표기"),
-            "인원: " + wc,
-            "마감: " + dl,
-            "원문: " + ev["official_url"],
-        ])
+        if summary_only:
+            # 절충안: 제목·마감일·기관·유형만. 경품·인원·원문 직링크 없음.
+            desc = " · ".join([
+                "기관: " + (ev.get("agency") or "미표기"),
+                "유형: " + PLATFORM_KO.get(ev["platform"], ev["platform"]),
+                "마감: " + dl,
+            ])
+        else:
+            desc = " · ".join([
+                "기관: " + (ev.get("agency") or "미표기"),
+                "경품: " + (ev.get("prize") or "미표기"),
+                "인원: " + wc,
+                "마감: " + dl,
+                "원문: " + ev["official_url"],
+            ])
         ET.SubElement(it, "description").text = _xc(desc)
 
     ET.indent(rss, space="  ")
@@ -1095,7 +1219,8 @@ footer a:hover{color:var(--accent);text-decoration:underline}
 # ──────────────────────────────────────────────────────────────
 def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT,
           deny_path: Path | str = DENYLIST_PATH, base_url: str = DEFAULT_BASE_URL,
-          rss_limit: int = 100, min_events: int = 200) -> dict:
+          rss_limit: int = RSS_SUMMARY_LIMIT, min_events: int = 200,
+          radar_rss_limit: int = RADAR_RSS_LIMIT) -> dict:
     source = Path(source)
     out_dir = Path(out_dir)
     deny_path = Path(deny_path)
@@ -1185,12 +1310,14 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
     # `git add index.html llms.txt rss.xml data` 로 커밋하는 구조라서(워크플로 변경 불가),
     # 아래에서 저장소 루트 data/rss_radar.xml 로 미러링하면 워크플로 그대로도 매일 갱신된다.
     meta["files"]["radar_rss"] = "data/rss_radar.xml"
+    meta["files"]["robots"] = "robots.txt"
 
     outputs: dict[str, str] = {
         "index.html": INDEX_HTML if INDEX_HTML.endswith("\n") else INDEX_HTML + "\n",
-        "llms.txt": build_llms(events, counts, len(closing), generated_at),
-        "rss.xml": build_rss(events, base_url, generated_at, limit=rss_limit),
-        "data/rss_radar.xml": build_rss(radar["items"], base_url, generated_at, limit=rss_limit),
+        "llms.txt": build_llms(events, base_url, generated_at, limit=rss_limit),
+        "rss.xml": build_rss(events, base_url, generated_at, limit=rss_limit, summary_only=True),
+        "robots.txt": build_robots(),
+        "data/rss_radar.xml": build_rss(radar["items"], base_url, generated_at, limit=radar_rss_limit),
         "data/events.json": _dump_compact(events),
         "data/closing_soon.json": _dump_compact(closing),
         "data/radar.json": json.dumps(radar, ensure_ascii=False, indent=1) + "\n",
@@ -1211,9 +1338,14 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
     if _root is not None and (_root / "data").is_dir():
         if _write_if_changed(_root / "data" / "rss_radar.xml", outputs["data/rss_radar.xml"]):
             changed.append("repo-root:data/rss_radar.xml")
+    # Pages 루트 미러: robots.txt 도 같이 맞춰 둔다(daily-update.yml 은 안 덮어쓰므로 루트 파일이 유지된다).
+    if _root is not None:
+        if _write_if_changed(_root / "robots.txt", outputs["robots.txt"]):
+            changed.append("repo-root:robots.txt")
 
     deny = Deny(deny_path)
-    vres = validate_out_dir(out_dir, deny, rss_limit=rss_limit)
+    vres = validate_out_dir(out_dir, deny, rss_limit=rss_limit, base_url=base_url,
+                            radar_rss_limit=radar_rss_limit)
 
     return {
         "ok": True,
@@ -1240,7 +1372,7 @@ def main() -> int:
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT), help="출력 디렉터리 (기본 scripts/event_pipeline/public_site)")
     ap.add_argument("--denylist", default=str(DENYLIST_PATH), help="public_denylist.json 경로")
     ap.add_argument("--base-url", default=DEFAULT_BASE_URL, help="사이트 기준 URL (RSS channel link)")
-    ap.add_argument("--rss-limit", type=int, default=100, help="RSS 수록 최대 건수")
+    ap.add_argument("--rss-limit", type=int, default=RSS_SUMMARY_LIMIT, help="RSS 요약 수록 최대 건수 (기본 20)")
     args = ap.parse_args()
     res = build(source=args.source, out_dir=args.out_dir, deny_path=args.denylist,
                 base_url=args.base_url, rss_limit=args.rss_limit)
