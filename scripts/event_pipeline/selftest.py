@@ -502,7 +502,9 @@ def test_codex_pr1_review_6_regressions():
         assert res["ok"] is True and res["total"] == 1, res
         radar = json.loads((out / "data" / "radar.json").read_text(encoding="utf-8"))
         assert radar["count"] == 1 and radar["items"][0]["agency"] == "한국공항공사", radar["count"]
-        assert "한국공항공사" in (out / "rss_radar.xml").read_text(encoding="utf-8")
+        assert "한국공항공사" in (out / "data" / "rss_radar.xml").read_text(encoding="utf-8")
+        # 레이더 RSS 경로: meta.files.radar_rss 와 같은 위치(data/rss_radar.xml)에 산출물이 있어야 한다
+        assert json.loads((out / "data" / "meta.json").read_text(encoding="utf-8"))["files"]["radar_rss"] == "data/rss_radar.xml"
         # 레이더라도 agency/title/prize 밖(예: method_summary)의 org 용어는 여전히 차단
         ev2 = dict(ev, method_summary="한국공항공사 설문 참여")
         src2 = td / "events2.json"

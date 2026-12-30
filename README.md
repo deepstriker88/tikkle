@@ -4,13 +4,32 @@
 
 **사이트:** https://deepstriker88.github.io/tikkle/ · 매일 03:00 KST GitHub Actions 자동 갱신
 
+## 한눈에 보는 기능
+
+- **이벤트 한 화면** — 인스타·유튜브·블로그·설문/퀴즈 이벤트를 마감 임박순 카드로 보여 주고, 무한 스크롤로 이어서 봅니다.
+- **한눈에 조건** — 남은 날짜(D-0·D-1…), 5만 원 초과 여부, 로그인 필요 여부, 관측 경쟁률(있을 때만)을 표시해 고르기 쉽습니다.
+- **0토큰 레이더** — D-0~D-1 · 무로그인 · 무료 · 기프티콘/IT·공구·데스크만 추린 `data/radar.json`과 `data/rss_radar.xml`.
+- **매일 자동 수집** — 21개 공개 출처(유튜브 키워드 25개·채널 197곳 포함)에서 새 이벤트를 모으고, 두 겹 핑거프린트로 이미 본 이벤트를 걸러 냅니다. 마감 지난 항목·과거 연도·중복·깨진 글자는 자동 정화합니다.
+- **공식 원문만** — 공식 원문 링크와 사실 정보만 싣고 본문·이미지는 재배포하지 않습니다. 수정·삭제 요청은 GitHub Issues로 받습니다.
+- **앱·AI도 읽기 쉬움** — 공통 JSON API v1 스키마, RSS 2.0, `llms.txt`, 읽기 전용 MCP 서버(`mcp/tikkle_mcp.py`).
+
+## 3줄 사용법
+
+1. https://deepstriker88.github.io/tikkle/ 을 엽니다(가입·앱 설치 불필요).
+2. 카드에서 마감일과 조건을 확인한 뒤 `원문 보기`로 공식 이벤트에 응모합니다.
+3. 자동으로 쓰려면 `data/events.json` · `rss.xml` · `data/rss_radar.xml` · `llms.txt`를 읽으면 됩니다.
+
+## 데이터 경로
+
 | 데이터 | 경로 |
 |---|---|
 | 전체 이벤트 (JSON) | https://deepstriker88.github.io/tikkle/data/events.json |
 | 마감 임박 D-0~D-3 (JSON) | https://deepstriker88.github.io/tikkle/data/closing_soon.json |
 | 매체별 분할 (JSON) | `data/instagram.json` · `data/youtube.json` · `data/blog.json` · `data/survey.json` |
 | 메타 (갱신 시각·건수) | https://deepstriker88.github.io/tikkle/data/meta.json |
+| 0토큰 레이더 (JSON) | https://deepstriker88.github.io/tikkle/data/radar.json |
 | RSS 2.0 | https://deepstriker88.github.io/tikkle/rss.xml |
+| 레이더 RSS 2.0 | https://deepstriker88.github.io/tikkle/data/rss_radar.xml |
 | AI·봇용 안내서 | https://deepstriker88.github.io/tikkle/llms.txt |
 
 스키마·갱신 일정 등 자세한 안내는 `llms.txt`를 참고하세요.
