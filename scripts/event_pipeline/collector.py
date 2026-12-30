@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS discovered_channels (
 -- verdict: event(후보 등록) / none(이벤트 아님) · stage: desc(설명란)·comment(고정댓글)·caption(자동자막)
 CREATE TABLE IF NOT EXISTS youtube_video_scan (
   video_id TEXT PRIMARY KEY, channel_id TEXT, published TEXT,
-  verdict TEXT, stage TEXT, snippet TEXT, flags TEXT, scanned_at TEXT
+  verdict TEXT, stage TEXT, snippet TEXT, flags TEXT, deadline TEXT, scanned_at TEXT
 );
 """
 
@@ -122,6 +122,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
     ycols = {r[1] for r in conn.execute("PRAGMA table_info(youtube_video_scan)").fetchall()}
     if ycols and "flags" not in ycols:
         conn.execute("ALTER TABLE youtube_video_scan ADD COLUMN flags TEXT")
+    if ycols and "deadline" not in ycols:
+        conn.execute("ALTER TABLE youtube_video_scan ADD COLUMN deadline TEXT")
     return conn
 
 
@@ -570,7 +572,7 @@ def yt_scan_get(conn, video_id: str):
     if conn is None or not video_id:
         return None
     try:
-        r = conn.execute("SELECT verdict, stage, snippet, flags FROM youtube_video_scan WHERE video_id=?",
+        r = conn.execute("SELECT verdict, stage, snippet, flags, deadline FROM youtube_video_scan WHERE video_id=?",
                          (video_id,)).fetchone()
     except Exception:
         return None
@@ -578,47 +580,56 @@ def yt_scan_get(conn, video_id: str):
 
 
 def yt_scan_put(conn, video_id: str, channel_id: str, published: str, verdict: str,
-                stage: str = "", snippet: str = "", flags: list | None = None) -> None:
+                stage: str = "", snippet: str = "", flags: list | None = None, deadline: str = "") -> None:
     if conn is None or not video_id:
         return
     now_iso = cm.now_kst().isoformat(timespec="seconds")
     try:
         conn.execute(
-            """INSERT INTO youtube_video_scan(video_id, channel_id, published, verdict, stage, snippet, flags, scanned_at)
-               VALUES(?,?,?,?,?,?,?,?)
+            """INSERT INTO youtube_video_scan(video_id, channel_id, published, verdict, stage, snippet, flags, deadline, scanned_at)
+               VALUES(?,?,?,?,?,?,?,?,?)
                ON CONFLICT(video_id) DO UPDATE SET verdict=excluded.verdict, stage=excluded.stage,
-               snippet=excluded.snippet, flags=excluded.flags, scanned_at=excluded.scanned_at""",
+               snippet=excluded.snippet, flags=excluded.flags, deadline=excluded.deadline, scanned_at=excluded.scanned_at""",
             (video_id, channel_id or "", published or "", verdict, stage or "", (snippet or "")[:300],
-             json.dumps(sorted(set(flags or [])), ensure_ascii=False), now_iso))
+             json.dumps(sorted(set(flags or [])), ensure_ascii=False), deadline or "", now_iso))
     except Exception:
         pass
 
 
-def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_budget: dict) -> tuple:
+def _yt_evidence_extra(hit: str, full_text: str, today) -> dict:
+    """3단 매칭 증거 — 참여 조건 플래그와 마감일을 매칭 조각이 아니라 원문 전체에서 뽑는다.
+
+    (고정댓글·자막은 '마감: 12/31' 이 참여 안내 몇 줄 아래 있을 수 있음)
+    """
+    dl = parsers.yt_extract_deadline(hit or "", today) or parsers.yt_extract_deadline(full_text or "", today)
+    return {"flags": cm.detect_flags(full_text or ""), "deadline": dl or ""}
+
+
+def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_budget: dict, today=None) -> tuple:
     """3단: 시청 페이지 1회로 고정댓글(있으면) + 한국어 자막(있으면)을 확인한다.
 
-    반환: (stage, snippet, finished).
-      · 매칭되면 stage="comment"/"caption" · 아니면 ("", "", finished).
+    반환: (stage, snippet, finished, extra). extra = {"flags": [...], "deadline": "YYYY-MM-DD"}.
+      · 매칭되면 stage="comment"/"caption" · 아니면 ("", "", finished, {}).
       · finished=False 는 요청 실패·예산 소진 등 '미완료' — 이 경우 collector 는 verdict 를 저장하지 않아
         다음 실행에서 재시도한다(일시적 실패를 '이벤트 없음'으로 굳히지 않는다).
     """
     vid = item["video_id"]
     if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
-        return "", "", False, []
+        return "", "", False, {}
     try:
         r = _yt_get(session, f"https://www.youtube.com/watch?v={vid}", {"hl": "ko", "gl": "KR"},
                     args, last_req, budget)
     except YTBudgetExceeded:
-        return "", "", False, []
+        return "", "", False, {}
     except Exception:
         # 연결 오류·타임아웃도 시도한 요청으로 예산에 잡는다(장애 시 무한 재시도 방지)
         last_req[0] = time.time()
         budget["requests"] += 1
         detail_budget["used"] += 1
-        return "", "", False, []
+        return "", "", False, {}
     detail_budget["used"] += 1
     if r.status_code != 200:
-        return "", "", False, []
+        return "", "", False, {}
     meta = parsers.youtube_watch_meta(decode_body(r))
     title = item["title"]
     finished = True
@@ -626,7 +637,7 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
     tok = meta.get("comments_token") or ""
     if tok and meta.get("api_key"):
         if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
-            return "", "", False, []
+            return "", "", False, {}
         wait = args.yt_delay - (time.time() - last_req[0])
         if wait > 0:
             time.sleep(wait)
@@ -648,8 +659,8 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
                 if pinned:
                     hit = cm.youtube_hidden_event_match(title, pinned)
                     if hit:
-                        # 참여 조건 플래그(구매 인증·회원가입 등)는 매칭 조각이 아니라 고정댓글 전체에서
-                        return "comment", hit, True, cm.detect_flags(pinned)
+                        # 참여 조건 플래그·마감일은 매칭 조각이 아니라 고정댓글 전체에서 뽑는다
+                        return "comment", hit, True, _yt_evidence_extra(hit, pinned, today)
             else:
                 finished = False
         except Exception:
@@ -662,26 +673,26 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
     curl = meta.get("caption_url") or ""
     if curl:
         if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
-            return "", "", False, []
+            return "", "", False, {}
         try:
             r2 = _yt_get(session, curl, {}, args, last_req, budget)
         except YTBudgetExceeded:
-            return "", "", False, []
+            return "", "", False, {}
         except Exception:
             last_req[0] = time.time()
             budget["requests"] += 1
             detail_budget["used"] += 1
-            return "", "", False, []
+            return "", "", False, {}
         detail_budget["used"] += 1
         if r2.status_code == 200:
             cap = parsers.youtube_caption_text(decode_body(r2))
             if cap:
                 hit = cm.youtube_hidden_event_match(title, cap, max_len=20000)
                 if hit:
-                    return "caption", hit, True, cm.detect_flags(cap)
+                    return "caption", hit, True, _yt_evidence_extra(hit, cap, today)
         else:
             finished = False
-    return "", "", finished, []
+    return "", "", finished, {}
 
 
 def collect_youtube_channels(session, src, today, args, last_req, budget, watch, conn=None):
@@ -763,6 +774,8 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
                                 f0 = []
                             if f0:
                                 c0["extra_flags"] = sorted(set(c0.get("extra_flags") or []) | set(f0))
+                            if row0.get("deadline"):
+                                c0["deadline"] = row0["deadline"]
                             cands.append(c0)
                         hstats["scan_cached"] += 1
                         continue
@@ -809,18 +822,20 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
                 break
             hstats["detail_videos"] += 1
             before = budget["requests"]
-            stage, hit, finished, dflags = _yt_detail_probe(session, it, args, last_req, budget, detail_budget)
+            stage, hit, finished, extra = _yt_detail_probe(session, it, args, last_req, budget, detail_budget, today)
             hstats["detail_requests"] += budget["requests"] - before
             vid = it["video_id"]
             if stage and hit:
                 hstats[stage + "_hits"] += 1
                 cdet = parsers.youtube_video_candidate(it, today, stage, hit)
-                if dflags:
-                    cdet["extra_flags"] = sorted(set(cdet.get("extra_flags") or []) | set(dflags))
+                if extra.get("flags"):
+                    cdet["extra_flags"] = sorted(set(cdet.get("extra_flags") or []) | set(extra["flags"]))
+                if extra.get("deadline"):
+                    cdet["deadline"] = extra["deadline"]
                 cands.append(cdet)
                 if not args.dry_run:
                     yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "event", stage, hit,
-                                flags=dflags)
+                                flags=extra.get("flags"), deadline=extra.get("deadline") or "")
             elif finished and not args.dry_run:
                 # 완전히 확인한 영상만 '이벤트 없음'으로 기록 — 실패·예산 소진(미완료)은 다음 실행 재시도
                 yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "none", "", "")

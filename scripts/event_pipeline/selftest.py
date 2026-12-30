@@ -1358,6 +1358,64 @@ def test_youtube_hidden_scan_review_fixes():
     c_dl2 = parsers.youtube_video_candidate(it_dl, today, "comment", "구독자 이벤트 참여 안내")
     assert c_dl2["deadline"] == "2026-12-25", c_dl2["deadline"]
 
+    # ── #10 '이벤트 종료: 12/31' 같은 날짜 있는 마감 표기는 종료 안내로 차단하지 않는다
+    hit_end = cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n이벤트 종료: 12/31")
+    assert hit_end and "이벤트 종료: 12/31" in hit_end, hit_end
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n이벤트 종료일: 12/31") is not None
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n이벤트 종료") is None
+
+    # ── #11 고정댓글 전체에 있는 마감일(매칭 3줄 조각 밖)도 후보·캐시에 보존한다
+    nxt3 = {
+        "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+            {"entityKey": "c11", "payload": {"commentEntityPayload": {
+                "properties": {"commentId": "c11", "content": {"content":
+                    "구독자 이벤트 참여 안내\n구독과 좋아요 필수\n댓글에 사용 후기를 적어주세요\n마감: 12/29"}}}}}]}},
+        "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
+            {"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {
+                "commentKey": "c11", "pinnedText": "고정된 댓글"}}}}]}}],
+    }
+    rss_dl = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>테스트채널</title>
+ <entry><id>yt:video:DLVID000002</id><yt:videoId>DLVID000002</yt:videoId>
+  <title>전동공구 솔직 리뷰 3</title><published>2026-12-29T06:00:00+00:00</published>
+  <media:group><media:description>리뷰입니다</media:description></media:group></entry>
+</feed>"""
+
+    class _SessDl:
+        def get(self, url, params=None, timeout=None):
+            if "feeds/videos.xml" in url:
+                return _Resp(rss_dl)
+            if "/posts" in url:
+                return _Resp("<html></html>")
+            if "watch?v=DLVID000002" in url:
+                return _Resp(page2)
+            return _Resp("", 404)
+
+        def post(self, url, params=None, json=None, timeout=None):
+            return _Resp(__import__("json").dumps(nxt3, ensure_ascii=False))
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn5 = col.connect(td / "seen5.db")
+        jpath5 = td / "yt5.json"
+        jpath5.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCtest00000000000000000", "name": "테스트채널"}]}, ensure_ascii=False), encoding="utf-8")
+        args5 = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath5),
+                                   yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                   yt_detail_max_requests=20)
+        c6, st6 = col.collect_youtube_channels(_SessDl(), {"id": "youtube_channels"}, today, args5, [0.0],
+                                               {"requests": 0, "max": 200}, col.load_youtube_channels(jpath5, conn=conn5),
+                                               conn=conn5)
+        assert len(c6) == 1 and c6[0]["deadline"] == "2026-12-29", (c6 and c6[0].get("deadline"))
+        assert st6["hidden_comment"] == 1, st6
+        # 캐시 재출력에도 마감일 유지
+        c7, _ = col.collect_youtube_channels(_SessDl(), {"id": "youtube_channels"}, today, args5, [0.0],
+                                             {"requests": 0, "max": 200}, col.load_youtube_channels(jpath5, conn=conn5),
+                                             conn=conn5)
+        assert len(c7) == 1 and c7[0]["deadline"] == "2026-12-29", c7 and c7[0].get("deadline")
+        conn5.close()
+
     print("ok youtube hidden scan review fixes")
 
 
