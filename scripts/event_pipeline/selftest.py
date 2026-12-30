@@ -1321,6 +1321,43 @@ def test_youtube_hidden_scan_review_fixes():
         assert len(c5) == 1 and "fee" in c5[0]["extra_flags"], c5 and c5[0].get("extra_flags")
         conn4.close()
 
+    # ── #7 이벤트 문구 옆 줄(아래 줄)에 '마감 완료·나눔 완료·종료' 안내가 붙으면 제외
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n마감 완료") is None
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n나눔 완료") is None
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 이벤트 참여 안내\n경품: 키보드\n마감: 12/31") is not None
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "구독자 나눔 이벤트 참여 안내입니다 마감 완료") is None
+
+    # ── #8 댓글 continuation 폴백은 '댓글 섹션'(comment-item-section) 안의 토큰만 고른다
+    yt_data_fb = {"contents": {"twoColumnWatchNextResults": {
+        "secondaryResults": {"secondaryResults": {"results": [
+            {"itemSectionRenderer": {"contents": [{"continuationItemRenderer": {"continuationEndpoint": {
+                "continuationCommand": {"token": "RELATED_TOKEN", "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"}}}}]}},
+        ]}},
+        "results": {"results": {"contents": [
+            {"itemSectionRenderer": {"sectionIdentifier": "comment-item-section", "contents": [
+                {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {
+                    "token": "COMMENTS_TOKEN", "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"}}}}]}},
+        ]}},
+    }}}
+    fb_html = ('<html><script>var ytcfg={"INNERTUBE_API_KEY":"k","INNERTUBE_CLIENT_VERSION":"1"};</script>'
+               '<script>var ytInitialData = ' + json.dumps(yt_data_fb) + ';</script></html>')
+    fb_meta = parsers.youtube_watch_meta(fb_html)
+    assert fb_meta["comments_token"] == "COMMENTS_TOKEN", fb_meta["comments_token"]
+
+    # ── #9 고정댓글·자막 이벤트의 마감일은 매칭 증거에서 먼저(설명란의 다른 프로모션 기간보다 우선)
+    it_dl = {"video_id": "DLVID000001", "title": "전동공구 솔직 리뷰", "published": "2026-12-29",
+             "published_date": datetime.date(2026, 12, 29),
+             "description": "할인 기간: 12/20 ~ 12/25 지금 구매하세요",
+             "lines": ["할인 기간: 12/20 ~ 12/25 지금 구매하세요"],
+             "url": "https://www.youtube.com/watch?v=DLVID000001",
+             "channel_name": "테스트채널", "channel_id": "UCtest00000000000000000"}
+    c_dl = parsers.youtube_video_candidate(it_dl, today, "comment",
+                                            "구독자 이벤트 참여 안내 경품: 키보드 마감: 12/31")
+    assert c_dl["deadline"] == "2026-12-31", c_dl["deadline"]
+    # 증거에 마감이 없으면 설명란 폴백
+    c_dl2 = parsers.youtube_video_candidate(it_dl, today, "comment", "구독자 이벤트 참여 안내")
+    assert c_dl2["deadline"] == "2026-12-25", c_dl2["deadline"]
+
     print("ok youtube hidden scan review fixes")
 
 

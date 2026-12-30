@@ -1032,10 +1032,13 @@ def youtube_video_candidate(item: dict, today, stage: str = "title", snippet: st
         )
     snip = clean(snippet or "")
     label = _YT_STAGE_LABEL.get(stage, stage)
+    # 마감일은 매칭된 이벤트 증거(고정댓글·자막 조각)에서 먼저, 없을 때만 설명란으로 폴백
+    # (설명란의 다른 프로모션 기간이 이벤트 마감을 덮어쓰지 않게)
+    dl = yt_extract_deadline(snip, today) or yt_extract_deadline(f"{title} {desc[:600]} {snip}", today)
     return C(
         org=cname, title=title,
         prize=yt_extract_prize(_yt_prize_body(snip, cname)),
-        deadline=yt_extract_deadline(f"{title} {desc[:600]} {snip}", today),
+        deadline=dl,
         how=_YT_STAGE_HOW.get(stage, _YT_HOW_VIDEO),
         url=item["url"], channel="유튜브", media_hint="유튜브이벤트",
         note=clean(f"채널 RSS · 게시:{item['published']} · {label} 매칭"),
@@ -1106,12 +1109,17 @@ def youtube_watch_meta(text: str) -> dict:
                 out["comments_token"] = str(tok)
                 break
         if not out["comments_token"]:
-            # 패널 구조가 달라도 댓글 continuation(=WATCH_NEXT) 토큰이 있으면 잡는다
-            for c in _yt_walk(data, "continuationCommand"):
-                if not isinstance(c, dict) or not c.get("token"):
+            # 패널 구조가 달라도 '댓글 섹션'(sectionIdentifier=comment-item-section) 안의 토큰만 잡는다.
+            # (연관 동영상 continuation 도 WATCH_NEXT 라서 첫 토큰을 그대로 쓰면 댓글이 아니다)
+            for sec in _yt_walk(data, "itemSectionRenderer"):
+                if not isinstance(sec, dict) or sec.get("sectionIdentifier") != "comment-item-section":
                     continue
-                if c.get("request") == "CONTINUATION_REQUEST_TYPE_WATCH_NEXT":
-                    out["comments_token"] = str(c["token"])
+                for c in _yt_walk(sec, "continuationCommand"):
+                    if (isinstance(c, dict) and c.get("token")
+                            and c.get("request") == "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"):
+                        out["comments_token"] = str(c["token"])
+                        break
+                if out["comments_token"]:
                     break
     pr = _yt_script_json(t, "ytInitialPlayerResponse")
     if isinstance(pr, dict):

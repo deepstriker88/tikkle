@@ -990,6 +990,12 @@ YT_HIDDEN_EVENT_RE = re.compile(
     r"giveaway|래플|raffle", re.I)
 
 
+# 숨은 이벤트 문구 옆 줄에 붙은 '종료·마감 완료' 안내 — 이미 끝난 이벤트는 후보로 올리지 않는다
+YT_HIDDEN_CLOSED_RE = re.compile(
+    r"마감\s*완료|나눔\s*완료|이벤트\s*종료된|종료된\s*이벤트|이벤트\s*종료(?!\s*(?:일|날짜|예정))|"
+    r"마감된\s*이벤트|이미\s*종료|종료\s*되었", re.I)
+
+
 def youtube_hidden_event_match(title: str, text: str, max_len: int = 2000) -> str | None:
     """제목에 이벤트 키워드가 없는 영상의 설명란·고정댓글·자막에서 이벤트 문구를 찾는다.
 
@@ -1022,6 +1028,9 @@ def youtube_hidden_event_match(title: str, text: str, max_len: int = 2000) -> st
             if YT_PROMO_RE.search(tt + " " + ln) and not YT_GIVEAWAY_RE.search(ln):
                 continue
             blk = " ".join(lines[i:i + 3])[:300]
+            # 매칭 줄에 이어 붙는 아래 줄들까지 '종료·마감 완료·당첨 발표' 안내면 제외
+            if YT_HIDDEN_CLOSED_RE.search(blk) or YT_WINNER_RE.search(blk):
+                continue
             return blk.strip() or None
         if had_line_match:
             return None
@@ -1033,7 +1042,7 @@ def youtube_hidden_event_match(title: str, text: str, max_len: int = 2000) -> st
         flat = lines[0] if lines else ""
     for m in list(YT_HIDDEN_EVENT_RE.finditer(flat))[:8]:
         seg = flat[max(0, m.start() - 60): m.end() + 80]
-        if YT_NOISE_RE.search(seg) or YT_WINNER_RE.search(seg):
+        if YT_NOISE_RE.search(seg) or YT_WINNER_RE.search(seg) or YT_HIDDEN_CLOSED_RE.search(seg):
             continue
         if YT_PROMO_RE.search(tt + " " + seg) and not YT_GIVEAWAY_RE.search(seg):
             continue
