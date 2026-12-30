@@ -1142,3 +1142,147 @@ def parse_benefitmadang(text: str, today) -> list[dict]:
             url=url, channel="", media_hint=None, note="혜택마당 집계(요약 카드) — 원문 확인 필요",
         ))
     return out
+
+# ──────────────────────────────────────────────────────────────
+# 21) 쌀먹닷컴 경품정보 (ssalmuk.com/community/CATE_community225)
+#     목록: rest.ssalmuk.com/api/board/CATE_community225/list (JSON, 38건/페이지)
+#     상세: …/detail?code=… (Content-Type: application/json 필요) → 본문 섹션 분해
+#     [이벤트 바로가기]=원문 URL · [경품] · [마감] · [당첨 발표] · [참여 방법]
+# ──────────────────────────────────────────────────────────────
+_SSALMUK_DETAIL_URL = "https://ssalmuk.com/community/CATE_community225/detail?code={code}"
+_SSALMUK_SKIP_CATS = {"잡담"}
+_SSALMUK_ORG_STOP = {"event", "이벤트", "공지", "필독", "긴급", "알림", "정보"}
+
+
+def parse_ssalmuk(text: str, today) -> list[dict]:
+    """쌀먹닷컴 경품정보 목록 JSON → 후보 리스트.
+
+    * filterName(SNS/댓글 · 퀴즈/설문 · 응모/체험단 · 퀴즈정답 · 앱설치/가입) → channel
+    * 제목 끝 (~M/D) → 1차 마감일 (상세의 [마감] 이 오면 그것으로 대체)
+    * 제목 앞 [기관] → org, 원문 URL·경품·마감일은 parse_ssalmuk_detail 이 상세로 보강
+    """
+    try:
+        d = json.loads(text)
+    except Exception:
+        return []
+    data = d.get("data") if isinstance(d, dict) else None
+    items = data.get("list") if isinstance(data, dict) else None
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        code = clean(it.get("code") or "")
+        subj = clean(it.get("subject") or "")
+        if not code or not subj:
+            continue
+        if clean(it.get("categoryNameKr") or "") in _SSALMUK_SKIP_CATS:
+            continue
+        tag = clean(it.get("filterName") or "")
+        org = ""
+        m = re.match(r"^\[([^\[\]]{1,30})\]\s*(.+)$", subj)
+        if m and clean(m.group(1)).lower() not in _SSALMUK_ORG_STOP:
+            org = clean(m.group(1))
+        deadline = ""
+        dm = re.search(r"\(\s*[~∼]\s*(\d{1,2})\s*[/.]\s*(\d{1,2})\s*\)\s*$", subj)
+        if dm:
+            deadline = parse_date(f"{dm.group(1)}/{dm.group(2)}", today)
+        out.append(C(
+            org=org, title=subj, prize="", deadline=deadline,
+            how="", channel=tag or "경품정보",
+            url=_SSALMUK_DETAIL_URL.format(code=code),
+            note=clean(f"쌀먹닷컴 경품정보 [{tag or '태그없음'}] · 게시 {it.get('registDate') or ''}"),
+            media_hint=None, detail_id=code,
+        ))
+    return out
+
+
+def _ssalmuk_links(block: str) -> list[str]:
+    out = []
+    for m in re.finditer(r'href=["\'](https?://[^"\']+)["\']', block or "", re.I):
+        u = html.unescape(m.group(1)).strip()
+        if u and u not in out:
+            out.append(u)
+    return out
+
+
+def _ssalmuk_pick_date(raw: str, today) -> str:
+    """'2027.03.11' 또는 '2026.12.20 ~ 2027.1.5' 같은 문자열 → 마감일(범위면 종료일)."""
+    t = clean(raw)
+    if not t:
+        return ""
+    fulls = re.findall(r"20\d{2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{1,2}", t)
+    if fulls:
+        return parse_date(fulls[-1], today)
+    mds = re.findall(r"(?<!\d)\d{1,2}\s*[/.]\s*\d{1,2}(?!\d)", t)
+    if mds:
+        return parse_date(mds[-1], today)
+    return ""
+
+
+def parse_ssalmuk_detail(text: str, today) -> dict:
+    """쌀먹닷컴 상세 JSON → 원문(이벤트 바로가기) URL·경품·마감일·당첨 발표·참여 방법."""
+    try:
+        d = json.loads(text)
+    except Exception:
+        return {}
+    data = d.get("data") if isinstance(d, dict) else None
+    if not isinstance(data, dict):
+        return {}
+    body = "\n".join(str(c.get("content") or "") for c in (data.get("contentList") or [])
+                     if isinstance(c, dict))
+    if not body.strip():
+        return {}
+    sections: dict[str, str] = {}
+    sec_links: dict[str, list[str]] = {}
+    cur = ""
+    for block in re.split(r"</p\s*>|<br\s*/?>|\n", body, flags=re.I):
+        links = _ssalmuk_links(block)
+        line = clean(re.sub(r"<[^>]+>", " ", block))
+        m = re.match(r"^\[([^\[\]]{1,16})\]\s*(.*)$", line)
+        if m:
+            cur = clean(m.group(1))
+            rest = clean(m.group(2))
+            sections.setdefault(cur, "")
+            sec_links.setdefault(cur, [])
+            if rest:
+                sections[cur] = clean(sections[cur] + " " + rest)
+        elif cur and line:
+            sections[cur] = clean(sections.get(cur, "") + " " + line)
+        if cur and links:
+            for u in links:
+                if u not in sec_links.setdefault(cur, []):
+                    sec_links[cur].append(u)
+
+    def _sec(*names):
+        for name in names:
+            for k, v in sections.items():
+                if name in k:
+                    return v
+        return ""
+
+    # 원문 URL: [이벤트 바로가기] 링크 우선 → 그 밖의 섹션 링크 → 본문 전체 링크
+    ordered: list[str] = []
+    for k, ls in sec_links.items():
+        if any(w in k for w in ("바로가기", "링크")):
+            ordered.extend(ls)
+    for ls in sec_links.values():
+        ordered.extend(ls)
+    ordered.extend(_ssalmuk_links(body))
+    orig = ""
+    for u in ordered:
+        if cm.official_url_kind(u) is not None:
+            orig = u
+            break
+    prize = _sec("경품")
+    deadline = _ssalmuk_pick_date(_sec("마감"), today)
+    if not deadline:
+        deadline = _ssalmuk_pick_date(_sec("기간"), today)
+    announce = _ssalmuk_pick_date(_sec("당첨", "발표"), today)
+    how = clean(re.sub(r"https?://\S+", " ", _sec("참여", "방법")))
+    return {
+        "url": orig,
+        "prize": prize[:120],
+        "deadline": deadline,
+        "announce": announce,
+        "how": how[:200],
+    }

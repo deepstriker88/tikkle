@@ -50,6 +50,19 @@ SOURCES = [
      "note": "목록 20건 + 상세 페이지에서 원문(official) 링크 확인(최대 20회)"},
     {"id": "benefitmadang", "name": "혜택마당", "url": "https://benefitmadang.com/s/event",
      "parser": "parse_benefitmadang", "kind": "html", "note": "JSON-LD ItemList 24건(집계 URL → pending)"},
+    # ── 2026-12-30 쌀먹닷컴 경품정보 (0토큰 JSON API · robots 준수) ──────────
+    #  * 목록: rest.ssalmuk.com/api/board/CATE_community225/list (JSON, 38건/페이지 · 1일 1회 1페이지만)
+    #  * 상세: 같은 호스트 /detail?code=… — Content-Type: application/json 헤더가 없으면 415라 detail.headers로 지정.
+    #    상세 JSON의 contentList 본문에서 [이벤트 바로가기] 원문 URL · [경품] · [마감] · [당첨 발표] · [참여 방법] 추출.
+    #  * robots: ssalmuk.com robots.txt Allow / (Disallow는 /mypage·/login 등만) · rest.ssalmuk.com robots 404(규칙 없음 → 허용).
+    #    html 상세 페이지는 JS 쿠키 확인 후 열리므로 우회하지 않고, 공개 JSON API만 저빈도(요청 간 2초)로 호출한다.
+    {"id": "ssalmuk", "name": "쌀먹닷컴 경품정보",
+     "url": "https://rest.ssalmuk.com/api/board/CATE_community225/list?pageIndex=1&recordCountPerPage=20",
+     "parser": "parse_ssalmuk", "kind": "json",
+     "detail": {"url_tmpl": "https://rest.ssalmuk.com/api/board/CATE_community225/detail?code={id}",
+                "parser": "parse_ssalmuk_detail", "max": 38,
+                "headers": {"Content-Type": "application/json; charset=utf-8"}},
+     "note": "robots: ssalmuk.com Allow · rest.ssalmuk.com robots 404 → 허용 · 목록 1페이지 + 상세 최대 38건(요청 간 2초)"},
     # ── 유튜브 소규모 채널 이벤트 (2026-12-29 · 0토큰 HTTP) ─────────────────
     #  * youtube.com robots.txt 는 /results 와 /feeds/videos.xml 을 Disallow 로 둔다.
     #    사용자 지시(2026-12-29)로 키워드 검색 HTML·채널 RSS 를 1일 1회·저빈도(요청 간 1초·통합 상한 240회)로만 호출한다.
