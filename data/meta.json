@@ -34,7 +34,8 @@
     "closing_soon": "data/closing_soon.json",
     "meta": "data/meta.json",
     "radar": "data/radar.json",
-    "radar_rss": "data/rss_radar.xml"
+    "radar_rss": "data/rss_radar.xml",
+    "robots": "robots.txt"
   },
   "radar_count": 420
 }
