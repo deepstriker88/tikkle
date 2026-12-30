@@ -1204,6 +1204,50 @@ def test_youtube_hidden_scan_review_fixes():
         assert conn2.execute("SELECT verdict, stage FROM youtube_video_scan WHERE video_id='FAILVID0001'"
                              ).fetchone()["stage"] == "caption"
         conn2.close()
+    # ── #5 연결 오류·타임아웃도 '시도한 요청'으로 예산에 잡아 상한 초과 재시도를 막는다
+    rss_two = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>테스트채널</title>
+ <entry><id>yt:video:ERRVID00001</id><yt:videoId>ERRVID00001</yt:videoId>
+  <title>전동공구 솔직 리뷰 1</title><published>2026-12-29T06:00:00+00:00</published>
+  <media:group><media:description>리뷰입니다</media:description></media:group></entry>
+ <entry><id>yt:video:ERRVID00002</id><yt:videoId>ERRVID00002</yt:videoId>
+  <title>전동공구 솔직 리뷰 2</title><published>2026-12-29T05:00:00+00:00</published>
+  <media:group><media:description>리뷰입니다</media:description></media:group></entry>
+</feed>"""
+
+    class _SessErr:
+        def __init__(self):
+            self.watch_calls = 0
+
+        def get(self, url, params=None, timeout=None):
+            if "feeds/videos.xml" in url:
+                return _Resp(rss_two)
+            if "/posts" in url:
+                return _Resp("<html></html>")
+            if "watch?v=" in url:
+                self.watch_calls += 1
+                raise RuntimeError("timeout")   # 연결 오류·타임아웃
+            return _Resp("", 404)
+
+        def post(self, url, params=None, json=None, timeout=None):
+            raise RuntimeError("timeout")
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn3 = col.connect(td / "seen3.db")
+        jpath3 = td / "yt3.json"
+        jpath3.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCtest00000000000000000", "name": "테스트채널"}]}, ensure_ascii=False), encoding="utf-8")
+        args3 = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath3),
+                                   yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                   yt_detail_max_requests=1)
+        se = _SessErr()
+        b3 = {"requests": 0, "max": 500}
+        col.collect_youtube_channels(se, {"id": "youtube_channels"}, today, args3, [0.0], b3,
+                                     col.load_youtube_channels(jpath3, conn=conn3), conn=conn3)
+        assert se.watch_calls == 1, se.watch_calls   # 상한 1 → 실패해도 1회만 시도
+        conn3.close()
     print("ok youtube hidden scan review fixes")
 
 

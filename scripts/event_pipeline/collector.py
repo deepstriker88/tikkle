@@ -606,6 +606,10 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
     except YTBudgetExceeded:
         return "", "", False
     except Exception:
+        # 연결 오류·타임아웃도 시도한 요청으로 예산에 잡는다(장애 시 무한 재시도 방지)
+        last_req[0] = time.time()
+        budget["requests"] += 1
+        detail_budget["used"] += 1
         return "", "", False
     detail_budget["used"] += 1
     if r.status_code != 200:
@@ -621,6 +625,7 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
         wait = args.yt_delay - (time.time() - last_req[0])
         if wait > 0:
             time.sleep(wait)
+        charged = False
         try:
             payload = {"context": {"client": {"clientName": "WEB",
                                               "clientVersion": meta.get("client_version") or "",
@@ -632,6 +637,7 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
             last_req[0] = time.time()
             budget["requests"] += 1
             detail_budget["used"] += 1
+            charged = True
             if pr.status_code == 200:
                 pinned = parsers.youtube_pinned_comment(pr.text)
                 if pinned:
@@ -641,6 +647,10 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
             else:
                 finished = False
         except Exception:
+            if not charged:  # 실패한 POST 도 시도한 요청으로 예산에 잡는다
+                last_req[0] = time.time()
+                budget["requests"] += 1
+                detail_budget["used"] += 1
             finished = False
     # ② 한국어 자막(timedtext) — 있으면 1회 (자막은 길어서 20,000자까지 본다)
     curl = meta.get("caption_url") or ""
@@ -649,18 +659,21 @@ def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_b
             return "", "", False
         try:
             r2 = _yt_get(session, curl, {}, args, last_req, budget)
-            detail_budget["used"] += 1
-            if r2.status_code == 200:
-                cap = parsers.youtube_caption_text(decode_body(r2))
-                if cap:
-                    hit = cm.youtube_hidden_event_match(title, cap, max_len=20000)
-                    if hit:
-                        return "caption", hit, True
-            else:
-                finished = False
         except YTBudgetExceeded:
             return "", "", False
         except Exception:
+            last_req[0] = time.time()
+            budget["requests"] += 1
+            detail_budget["used"] += 1
+            return "", "", False
+        detail_budget["used"] += 1
+        if r2.status_code == 200:
+            cap = parsers.youtube_caption_text(decode_body(r2))
+            if cap:
+                hit = cm.youtube_hidden_event_match(title, cap, max_len=20000)
+                if hit:
+                    return "caption", hit, True
+        else:
             finished = False
     return "", "", finished
 
