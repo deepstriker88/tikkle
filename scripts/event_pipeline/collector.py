@@ -789,9 +789,15 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch,
                            or cm.youtube_hidden_event_match(it["title"], it.get("description") or ""))
                     if hit:
                         hstats["desc_hits"] += 1
-                        cands.append(parsers.youtube_video_candidate(it, today, "desc", hit))
+                        # 마감일·참여 조건은 매칭 조각이 아니라 설명란 전체에서 뽑는다(600자 밖 마감 포함)
+                        exd = _yt_evidence_extra(hit, it.get("description") or "", today)
+                        cdesc = parsers.youtube_video_candidate(it, today, "desc", hit)
+                        if exd.get("deadline"):
+                            cdesc["deadline"] = exd["deadline"]
+                        cands.append(cdesc)
                         if not args.dry_run:
-                            yt_scan_put(conn, vid, cid, it["published"], "event", "desc", hit)
+                            yt_scan_put(conn, vid, cid, it["published"], "event", "desc", hit,
+                                        flags=exd.get("flags"), deadline=exd.get("deadline") or "")
                         continue
                     # 3단 대기열(최근 detail_days 일만) / 그보다 오래되면 설명란까지 본 것으로 기록
                     if age <= detail_days:

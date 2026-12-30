@@ -1416,6 +1416,46 @@ def test_youtube_hidden_scan_review_fixes():
         assert len(c7) == 1 and c7[0]["deadline"] == "2026-12-29", c7 and c7[0].get("deadline")
         conn5.close()
 
+    # ── #12 설명란 이벤트도 마감일이 설명란 600자 밖에 있으면 전체 설명에서 뽑아 후보·캐시에 보존
+    filler = "\n".join("제품 소개 문구입니다 채널 소개와 링크 모음 " + str(i) * 10 for i in range(20))
+    desc_long = "구독자 나눔이벤트 참여 안내\n" + filler + "\n마감: 12/29"
+    assert len("구독자 나눔이벤트 참여 안내 " + filler) > 600
+    rss_long = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<feed xmlns:yt=\"http://www.youtube.com/xml/schemas/2015\" xmlns:media=\"http://search.yahoo.com/mrss/\" "
+                "xmlns=\"http://www.w3.org/2005/Atom\"><title>테스트채널</title>"
+                "<entry><id>yt:video:DLVID000003</id><yt:videoId>DLVID000003</yt:videoId>"
+                "<title>전동공구 솔직 리뷰 4</title><published>2026-12-29T06:00:00+00:00</published>"
+                "<media:group><media:description>" + desc_long.replace("&", "&amp;") + "</media:description></media:group>"
+                "</entry></feed>")
+
+    class _SessDesc:
+        def get(self, url, params=None, timeout=None):
+            if "feeds/videos.xml" in url:
+                return _Resp(rss_long)
+            if "/posts" in url:
+                return _Resp("<html></html>")
+            return _Resp("", 404)
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn6 = col.connect(td / "seen6.db")
+        jpath6 = td / "yt6.json"
+        jpath6.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCtest00000000000000000", "name": "테스트채널"}]}, ensure_ascii=False), encoding="utf-8")
+        args6 = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath6),
+                                   yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                   yt_detail_max_requests=20)
+        c8, st8 = col.collect_youtube_channels(_SessDesc(), {"id": "youtube_channels"}, today, args6, [0.0],
+                                               {"requests": 0, "max": 200}, col.load_youtube_channels(jpath6, conn=conn6),
+                                               conn=conn6)
+        assert len(c8) == 1 and c8[0]["deadline"] == "2026-12-29", (c8 and c8[0].get("deadline"))
+        assert st8["hidden_desc"] == 1, st8
+        c9, _ = col.collect_youtube_channels(_SessDesc(), {"id": "youtube_channels"}, today, args6, [0.0],
+                                             {"requests": 0, "max": 200}, col.load_youtube_channels(jpath6, conn=conn6),
+                                             conn=conn6)
+        assert len(c9) == 1 and c9[0]["deadline"] == "2026-12-29", c9 and c9[0].get("deadline")
+        conn6.close()
+
     print("ok youtube hidden scan review fixes")
 
 
