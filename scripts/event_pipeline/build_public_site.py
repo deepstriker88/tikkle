@@ -11,6 +11,7 @@
   public_site/index.html                    사람용 반응형 웹 페이지 1장 (순수 HTML+CSS+JS, 외부 CDN 0)
   public_site/llms.txt                      AI·봇용 안내서 (10~20줄)
   public_site/rss.xml                       RSS 2.0 (마감 임박·최신 상위 100건)
+  public_site/data/rss_radar.xml            0토큰 레이더 RSS 2.0 (data/radar.json 항목)
   public_site/data/events.json              전체 이벤트 (정규화)
   public_site/data/instagram.json           매체별 분할
   public_site/data/youtube.json
@@ -188,6 +189,14 @@ def _write_if_changed(path: Path, text: str) -> bool:
 
 def _dump_compact(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def _find_repo_root(out_dir: Path) -> Path | None:
+    """out_dir 에서 위로 올라가며 .git 이 있는 저장소 루트를 찾는다(없으면 None)."""
+    for p in [out_dir, *out_dir.parents]:
+        if (p / ".git").exists():
+            return p
+    return None
 
 
 class Deny:
@@ -1172,13 +1181,16 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
     radar = build_radar(events, generated_at)
     meta["radar_count"] = radar["count"]
     meta["files"]["radar"] = "data/radar.json"
-    meta["files"]["radar_rss"] = "rss_radar.xml"
+    # 레이더 RSS 를 data/ 아래에 둔다 — daily-update.yml 이 public_site/data/*.json 만 cp 하고
+    # `git add index.html llms.txt rss.xml data` 로 커밋하는 구조라서(워크플로 변경 불가),
+    # 아래에서 저장소 루트 data/rss_radar.xml 로 미러링하면 워크플로 그대로도 매일 갱신된다.
+    meta["files"]["radar_rss"] = "data/rss_radar.xml"
 
     outputs: dict[str, str] = {
         "index.html": INDEX_HTML if INDEX_HTML.endswith("\n") else INDEX_HTML + "\n",
         "llms.txt": build_llms(events, counts, len(closing), generated_at),
         "rss.xml": build_rss(events, base_url, generated_at, limit=rss_limit),
-        "rss_radar.xml": build_rss(radar["items"], base_url, generated_at, limit=rss_limit),
+        "data/rss_radar.xml": build_rss(radar["items"], base_url, generated_at, limit=rss_limit),
         "data/events.json": _dump_compact(events),
         "data/closing_soon.json": _dump_compact(closing),
         "data/radar.json": json.dumps(radar, ensure_ascii=False, indent=1) + "\n",
@@ -1191,6 +1203,14 @@ def build(source: Path | str = DEFAULT_SOURCE, out_dir: Path | str = DEFAULT_OUT
     for rel, text in outputs.items():
         if _write_if_changed(out_dir / rel, text):
             changed.append(rel)
+
+    # Pages 루트 미러: 저장소 안에서 빌드했을 때만(= .git 이 보일 때) 저장소 루트 data/rss_radar.xml 로
+    # 같은 내용을 쓴다. daily-update.yml 의 `git add index.html llms.txt rss.xml data` 가 이 파일을
+    # 함께 커밋하므로, 워크플로를 바꾸지 않아도 라이브 https://<pages>/tikkle/data/rss_radar.xml 이 404 나지 않는다.
+    _root = _find_repo_root(out_dir)
+    if _root is not None and (_root / "data").is_dir():
+        if _write_if_changed(_root / "data" / "rss_radar.xml", outputs["data/rss_radar.xml"]):
+            changed.append("repo-root:data/rss_radar.xml")
 
     deny = Deny(deny_path)
     vres = validate_out_dir(out_dir, deny, rss_limit=rss_limit)
