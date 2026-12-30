@@ -1095,6 +1095,14 @@ def test_youtube_hidden_scan_review_fixes():
     assert "fee" in cand["extra_flags"], cand["extra_flags"]
     assert cand["prize"] == "", cand["prize"]
 
+    # ── 자막(한 줄로 합쳐진 텍스트)은 매칭 지점 창(window)으로 판정 — 앞쪽의 무관한 노이즈 문구가
+    #     뒤쪽 이벤트를 가리지 않고, 조각도 자막 첫 300자가 아니라 매칭 지점이어야 한다
+    noisy_cap = ("궁금한 점은 댓글로 남겨주세요. " * 5) + ("제품 리뷰 이야기입니다. " * 30) + \
+                "진짜 구독자 나눔 이벤트 참여 안내입니다"
+    hit_noisy = cm.youtube_hidden_event_match("전동공구 솔직 리뷰", noisy_cap, max_len=20000)
+    assert hit_noisy and "나눔 이벤트" in hit_noisy, hit_noisy
+    assert not hit_noisy.startswith("궁금한 점"), hit_noisy
+
     # ── #2 자막은 2,000자 상한 밖(뒤쪽)의 이벤트 안내도 봐야 한다(수집기는 max_len=20000 으로 호출)
     long_cap = ("제품 이야기를 길게 합니다. " * 200) + " 이제 구독자 나눔 이벤트 참여 안내를 드립니다"
     assert len(long_cap) > 2000

@@ -1010,22 +1010,28 @@ def youtube_hidden_event_match(title: str, text: str, max_len: int = 2000) -> st
         return None
     lines = [clean(ln) for ln in body.split("\n")]
     lines = [ln for ln in lines if ln]
-    had_line_match = False
-    for i, ln in enumerate(lines):
-        if not YT_HIDDEN_EVENT_RE.search(ln):
-            continue
-        had_line_match = True
-        if YT_NOISE_RE.search(ln) or YT_WINNER_RE.search(ln):
-            continue
-        if YT_PROMO_RE.search(tt + " " + ln) and not YT_GIVEAWAY_RE.search(ln):
-            continue
-        blk = " ".join(lines[i:i + 3])[:300]
-        return blk.strip() or None
-    if had_line_match:
-        return None
-    # 줄바꿈 없는 텍스트(자동자막): 매칭 지점 앞뒤 창(window)으로 판정
-    flat = " ".join(lines)
-    for m in list(YT_HIDDEN_EVENT_RE.finditer(flat))[:5]:
+    if len(lines) > 1:
+        # 줄 단위(설명란·고정댓글): 매칭된 줄과 뒤 2줄까지를 조각으로
+        had_line_match = False
+        for i, ln in enumerate(lines):
+            if not YT_HIDDEN_EVENT_RE.search(ln):
+                continue
+            had_line_match = True
+            if YT_NOISE_RE.search(ln) or YT_WINNER_RE.search(ln):
+                continue
+            if YT_PROMO_RE.search(tt + " " + ln) and not YT_GIVEAWAY_RE.search(ln):
+                continue
+            blk = " ".join(lines[i:i + 3])[:300]
+            return blk.strip() or None
+        if had_line_match:
+            return None
+        flat = " ".join(lines)
+    else:
+        # 한 줄로 합쳐진 텍스트(자동자막): 줄 전체가 아니라 매칭 지점 앞뒤 창(window)으로 판정한다.
+        # (앞쪽의 무관한 '댓글로 남겨주세요' 같은 문구가 뒤쪽의 진짜 이벤트를 가리거나,
+        #  조각이 자막 첫 300자로 잘리지 않게)
+        flat = lines[0] if lines else ""
+    for m in list(YT_HIDDEN_EVENT_RE.finditer(flat))[:8]:
         seg = flat[max(0, m.start() - 60): m.end() + 80]
         if YT_NOISE_RE.search(seg) or YT_WINNER_RE.search(seg):
             continue
