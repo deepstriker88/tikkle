@@ -4,7 +4,7 @@
 ## tikkle 페이지
 - 홈: https://deepstriker88.github.io/tikkle/
 - RSS 요약: https://deepstriker88.github.io/tikkle/rss.xml
-- 갱신: 매일 03:00 KST (UTC 18:00) 자동 갱신 · generated_at=2026-12-30T16:35:07+09:00
+- 갱신: 매일 03:00 KST (UTC 18:00) 자동 갱신 · generated_at=2026-12-30T16:45:15+09:00
 
 ## 최신 20건 요약 (유형 · 제목 · 기관 · 마감일)
 - [유튜브] 평생 칼 갈지 마세요!🔪 #본품증정이벤트 — 헤이두 Hejdoo · 마감 2026-12-30 (D-0)
