@@ -1248,6 +1248,79 @@ def test_youtube_hidden_scan_review_fixes():
                                      col.load_youtube_channels(jpath3, conn=conn3), conn=conn3)
         assert se.watch_calls == 1, se.watch_calls   # 상한 1 → 실패해도 1회만 시도
         conn3.close()
+    # ── #6 고정댓글 전체의 참여 조건 플래그(매칭 3줄 조각 밖)도 후보·캐시에 보존한다
+    nxt2 = {
+        "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+            {"entityKey": "c9", "payload": {"commentEntityPayload": {
+                "properties": {"commentId": "c9", "content": {"content":
+                    "구독자 이벤트 참여 안내\n경품: 기계식 키보드\n마감: 12/31\n당첨자 발표: 1/2\n구매 후 인증 필수"}}}}}]}},
+        "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
+            {"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {
+                "commentKey": "c9", "pinnedText": "고정된 댓글"}}}}]}}],
+    }
+    pinned2 = parsers.youtube_pinned_comment(nxt2)
+    hit2 = cm.youtube_hidden_event_match("전동공구 솔직 리뷰", pinned2)
+    assert hit2 and "구매 후 인증" not in hit2, hit2
+    assert "fee" in cm.detect_flags(pinned2), cm.detect_flags(pinned2)
+
+    rss1 = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>테스트채널</title>
+ <entry><id>yt:video:FLAGVID0002</id><yt:videoId>FLAGVID0002</yt:videoId>
+  <title>전동공구 솔직 리뷰 2</title><published>2026-12-29T06:00:00+00:00</published>
+  <media:group><media:description>리뷰입니다</media:description></media:group></entry>
+</feed>"""
+    yt_data2 = {
+        "engagementPanels": [
+            {"engagementPanelSectionListRenderer": {
+                "panelIdentifier": "engagement-panel-comments-section",
+                "content": {"sectionListRenderer": {"contents": [
+                    {"itemSectionRenderer": {"contents": [
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {
+                            "token": "TOK2",
+                            "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"}}}}
+                    ]}}
+                ]}}
+            }}
+        ]
+    }
+    page2 = ('<html><script>var ytcfg={"INNERTUBE_API_KEY":"k","INNERTUBE_CLIENT_VERSION":"1"};</script>'
+             '<script>var ytInitialData = ' + json.dumps(yt_data2) + ';</script></html>')
+
+    class _SessPin:
+        def get(self, url, params=None, timeout=None):
+            if "feeds/videos.xml" in url:
+                return _Resp(rss1)
+            if "/posts" in url:
+                return _Resp("<html></html>")
+            if "watch?v=FLAGVID0002" in url:
+                return _Resp(page2)
+            return _Resp("", 404)
+
+        def post(self, url, params=None, json=None, timeout=None):
+            return _Resp(__import__("json").dumps(nxt2, ensure_ascii=False))
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn4 = col.connect(td / "seen4.db")
+        jpath4 = td / "yt4.json"
+        jpath4.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCtest00000000000000000", "name": "테스트채널"}]}, ensure_ascii=False), encoding="utf-8")
+        args4 = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath4),
+                                   yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                   yt_detail_max_requests=20)
+        c4, st4 = col.collect_youtube_channels(_SessPin(), {"id": "youtube_channels"}, today, args4, [0.0],
+                                               {"requests": 0, "max": 200}, col.load_youtube_channels(jpath4, conn=conn4),
+                                               conn=conn4)
+        assert len(c4) == 1 and "fee" in c4[0]["extra_flags"], c4 and c4[0].get("extra_flags")
+        assert st4["hidden_comment"] == 1, st4
+        # 재실행(캐시 경로)에서도 고정댓글 플래그가 유지된다
+        c5, _ = col.collect_youtube_channels(_SessPin(), {"id": "youtube_channels"}, today, args4, [0.0],
+                                             {"requests": 0, "max": 200}, col.load_youtube_channels(jpath4, conn=conn4),
+                                             conn=conn4)
+        assert len(c5) == 1 and "fee" in c5[0]["extra_flags"], c5 and c5[0].get("extra_flags")
+        conn4.close()
+
     print("ok youtube hidden scan review fixes")
 
 
