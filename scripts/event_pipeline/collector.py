@@ -99,6 +99,12 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS discovered_channels (
   channel_id TEXT PRIMARY KEY, handle TEXT, name TEXT, group_name TEXT, added TEXT, via TEXT, updated_at TEXT
 );
+-- 유튜브 숨은 이벤트 3단 스캔 결과(제목에 이벤트 키워드가 없는 최근 영상) — 검사 완료 video_id 는 재요청 0회.
+-- verdict: event(후보 등록) / none(이벤트 아님) · stage: desc(설명란)·comment(고정댓글)·caption(자동자막)
+CREATE TABLE IF NOT EXISTS youtube_video_scan (
+  video_id TEXT PRIMARY KEY, channel_id TEXT, published TEXT,
+  verdict TEXT, stage TEXT, snippet TEXT, scanned_at TEXT
+);
 """
 
 
@@ -555,7 +561,110 @@ def collect_youtube_search(session, src, today, args, last_req, budget, watch):
     return cands, stats
 
 
-def collect_youtube_channels(session, src, today, args, last_req, budget, watch):
+def yt_scan_get(conn, video_id: str):
+    """숨은 이벤트 3단 스캔 결과 조회(검사 완료 video_id 재요청 0회용)."""
+    if conn is None or not video_id:
+        return None
+    try:
+        r = conn.execute("SELECT verdict, stage, snippet FROM youtube_video_scan WHERE video_id=?",
+                         (video_id,)).fetchone()
+    except Exception:
+        return None
+    return dict(r) if r else None
+
+
+def yt_scan_put(conn, video_id: str, channel_id: str, published: str, verdict: str,
+                stage: str = "", snippet: str = "") -> None:
+    if conn is None or not video_id:
+        return
+    now_iso = cm.now_kst().isoformat(timespec="seconds")
+    try:
+        conn.execute(
+            """INSERT INTO youtube_video_scan(video_id, channel_id, published, verdict, stage, snippet, scanned_at)
+               VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(video_id) DO UPDATE SET verdict=excluded.verdict, stage=excluded.stage,
+               snippet=excluded.snippet, scanned_at=excluded.scanned_at""",
+            (video_id, channel_id or "", published or "", verdict, stage or "", (snippet or "")[:300], now_iso))
+    except Exception:
+        pass
+
+
+def _yt_detail_probe(session, item: dict, args, last_req, budget: dict, detail_budget: dict) -> tuple:
+    """3단: 시청 페이지 1회로 고정댓글(있으면) + 한국어 자막(있으면)을 확인한다.
+
+    반환: (stage, snippet). 매칭되면 stage="comment"/"caption", 아니면 ("", "").
+    요청 예산(yt_budget)과 3단 전용 상한(detail_budget)을 넘으면 아무것도 하지 않는다.
+    """
+    vid = item["video_id"]
+    if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
+        return "", ""
+    try:
+        r = _yt_get(session, f"https://www.youtube.com/watch?v={vid}", {"hl": "ko", "gl": "KR"},
+                    args, last_req, budget)
+    except YTBudgetExceeded:
+        return "", ""
+    except Exception:
+        return "", ""
+    detail_budget["used"] += 1
+    if r.status_code != 200:
+        return "", ""
+    meta = parsers.youtube_watch_meta(decode_body(r))
+    title = item["title"]
+    # ① 고정댓글 — InnerTube /youtubei/v1/next POST 1회
+    tok = meta.get("comments_token") or ""
+    if (tok and meta.get("api_key") and budget["requests"] < budget["max"]
+            and detail_budget["used"] < detail_budget["max"]):
+        wait = args.yt_delay - (time.time() - last_req[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            payload = {"context": {"client": {"clientName": "WEB",
+                                              "clientVersion": meta.get("client_version") or "",
+                                              "hl": "ko", "gl": "KR"}},
+                       "continuation": tok}
+            pr = session.post("https://www.youtube.com/youtubei/v1/next",
+                              params={"key": meta["api_key"], "prettyPrint": "false"},
+                              json=payload, timeout=args.timeout)
+            last_req[0] = time.time()
+            budget["requests"] += 1
+            detail_budget["used"] += 1
+            if pr.status_code == 200:
+                pinned = parsers.youtube_pinned_comment(pr.text)
+                if pinned:
+                    hit = cm.youtube_hidden_event_match(title, pinned)
+                    if hit:
+                        return "comment", hit
+        except Exception:
+            pass
+    # ② 한국어 자막(timedtext) — 있으면 1회
+    curl = meta.get("caption_url") or ""
+    if curl and budget["requests"] < budget["max"] and detail_budget["used"] < detail_budget["max"]:
+        try:
+            r2 = _yt_get(session, curl, {}, args, last_req, budget)
+            detail_budget["used"] += 1
+            if r2.status_code == 200:
+                cap = parsers.youtube_caption_text(decode_body(r2))
+                if cap:
+                    hit = cm.youtube_hidden_event_match(title, cap)
+                    if hit:
+                        return "caption", hit
+        except YTBudgetExceeded:
+            pass
+        except Exception:
+            pass
+    return "", ""
+
+
+def collect_youtube_channels(session, src, today, args, last_req, budget, watch, conn=None):
+    """유튜브 채널 와치리스트 수집 — 제목(1단) + 숨은 이벤트 3단 스캔(설명란·고정댓글·자막).
+
+    · 1단 제목: 기존 youtube_event_reason 필터 그대로(제목에 이벤트가 있으면 매 실행 후보).
+    · 2단 설명란: RSS 에 함께 오는 설명으로 판정 — 추가 요청 0회, 최근 yt_desc_days(기본 14)일만.
+    · 3단 고정댓글·한국어 자동자막: 최근 yt_detail_days(기본 7)일 영상만, 영상당 최대 3요청
+      (시청 페이지 1 + 고정댓글 continuation 1 + timedtext 1), 실행당 yt_detail_max_requests 상한.
+    · 검사 완료된 video_id 는 seen_events.db(youtube_video_scan)에 남겨 재요청 0회.
+      (이벤트로 판정된 영상은 저장된 매칭 조각으로 후보만 재생성한다.)
+    """
     doc = watch["doc"]
     channels = list(doc.get("channels") or [])
     cands = []
@@ -563,6 +672,12 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch)
     start = budget["requests"]
     day = today.toordinal()
     posts_all = getattr(args, "yt_posts_all", False)
+    desc_days = int(getattr(args, "yt_desc_days", 14))
+    detail_days = int(getattr(args, "yt_detail_days", 7))
+    detail_budget = {"used": 0, "max": int(getattr(args, "yt_detail_max_requests", 150))}
+    pending = []  # 3단 대기: (published, item)
+    hstats = {"desc_hits": 0, "comment_hits": 0, "caption_hits": 0, "scan_cached": 0,
+              "detail_videos": 0, "detail_requests": 0, "skipped_old": 0}
     for idx, ch in enumerate(channels):
         if budget["requests"] >= budget["max"]:
             break
@@ -600,7 +715,42 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch)
             r = _yt_get(session, "https://www.youtube.com/feeds/videos.xml", {"channel_id": cid}, args, last_req, budget)
             if r.status_code == 200:
                 rss_ok += 1
-                cands.extend(parsers.parse_youtube_rss(decode_body(r), today, cname, cid))
+                items = parsers.youtube_rss_items(decode_body(r), today, cname, cid)
+                for it in items:
+                    vid = it["video_id"]
+                    # 1단: 제목 필터(기존) — 매 실행 그대로 후보
+                    if cm.youtube_event_reason(it["title"]) is None:
+                        cands.append(parsers.youtube_video_candidate(it, today, "title"))
+                        continue
+                    # 이미 검사한 영상은 재요청 0회 — 판정만 재사용
+                    row0 = yt_scan_get(conn, vid)
+                    if row0:
+                        if row0.get("verdict") == "event":
+                            cands.append(parsers.youtube_video_candidate(
+                                it, today, row0.get("stage") or "desc", row0.get("snippet") or ""))
+                        hstats["scan_cached"] += 1
+                        continue
+                    pub_d = it.get("published_date")
+                    age = (today - pub_d).days if pub_d else None
+                    if age is None or age > desc_days:
+                        hstats["skipped_old"] += 1
+                        continue
+                    # 2단: 설명란 — RSS 동봉 텍스트라 추가 요청 0회
+                    hit = (cm.youtube_hidden_event_match(it["title"], "\n".join(it.get("lines") or []))
+                           or cm.youtube_hidden_event_match(it["title"], it.get("description") or ""))
+                    if hit:
+                        hstats["desc_hits"] += 1
+                        cands.append(parsers.youtube_video_candidate(it, today, "desc", hit))
+                        if not args.dry_run:
+                            yt_scan_put(conn, vid, cid, it["published"], "event", "desc", hit)
+                        continue
+                    # 3단 대기열(최근 detail_days 일만) / 그보다 오래되면 설명란까지 본 것으로 기록
+                    if age <= detail_days:
+                        pending.append((it["published"] or "", it))
+                    else:
+                        if not args.dry_run:
+                            yt_scan_put(conn, vid, cid, it["published"], "none", "", "")
+                        hstats["scan_cached"] += 1
             # 게시물(/posts)은 요청 예산을 아끼려고 채널을 반으로 나눠 격일로 확인(홀/짝 day·index)
             want_posts = posts_all or ((idx + day) % 2 == 0)
             if want_posts:
@@ -615,13 +765,34 @@ def collect_youtube_channels(session, src, today, args, last_req, budget, watch)
         except Exception:
             fail += 1
             continue
+    # 3단: 최신 영상부터 고정댓글 + 한국어 자막 확인(요청 상한 준수)
+    if pending:
+        pending.sort(key=lambda x: x[0], reverse=True)
+        for _pub, it in pending:
+            if budget["requests"] >= budget["max"] or detail_budget["used"] >= detail_budget["max"]:
+                break
+            hstats["detail_videos"] += 1
+            before = budget["requests"]
+            stage, hit = _yt_detail_probe(session, it, args, last_req, budget, detail_budget)
+            hstats["detail_requests"] += budget["requests"] - before
+            vid = it["video_id"]
+            if stage and hit:
+                hstats[stage + "_hits"] += 1
+                cands.append(parsers.youtube_video_candidate(it, today, stage, hit))
+                if not args.dry_run:
+                    yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "event", stage, hit)
+            elif not args.dry_run:
+                yt_scan_put(conn, vid, it.get("channel_id") or "", it["published"], "none", "", "")
     if watch.get("dirty") and not args.dry_run:
         save_youtube_channels(Path(args.youtube_channels), watch)
     stats = {"requests": budget["requests"] - start, "channels_total": len(channels), "channels_ok": ok,
              "channels_fail": fail, "rss_ok": rss_ok, "posts_ok": posts_ok, "resolved_handles": resolved,
-             "yt_requests_total": budget["requests"], "yt_requests_max": budget["max"]}
+             "yt_requests_total": budget["requests"], "yt_requests_max": budget["max"],
+             "hidden_desc": hstats["desc_hits"], "hidden_comment": hstats["comment_hits"],
+             "hidden_caption": hstats["caption_hits"], "hidden_cached": hstats["scan_cached"],
+             "detail_videos": hstats["detail_videos"], "detail_requests": hstats["detail_requests"],
+             "skipped_old": hstats["skipped_old"]}
     return cands, stats
-
 
 
 def upsert_event_stats(conn, rec: dict, cand: dict, today_iso: str) -> None:
@@ -686,7 +857,7 @@ def run_collect(args) -> dict:
                     if src["kind"] == "youtube_search":
                         cands, ystats = collect_youtube_search(session, src, today, args, last_req, yt_budget, watch)
                     else:
-                        cands, ystats = collect_youtube_channels(session, src, today, args, last_req, yt_budget, watch)
+                        cands, ystats = collect_youtube_channels(session, src, today, args, last_req, yt_budget, watch, conn=conn)
                     st.update(ystats)
                     st["status"] = 200
                     st["ok"] = st.get("requests", 0) > 0
@@ -794,7 +965,10 @@ def run_collect(args) -> dict:
                     extra = f" q={st.get('queries_ok')}/{st.get('queries_total')} req={st.get('requests')} +ch={len(st.get('added_channels') or [])}"
                 elif src.get("kind") == "youtube_channels":
                     extra = (f" ch={st.get('channels_ok')}/{st.get('channels_total')} fail={st.get('channels_fail')}"
-                             f" rss={st.get('rss_ok')} posts={st.get('posts_ok')} req={st.get('requests')}")
+                             f" rss={st.get('rss_ok')} posts={st.get('posts_ok')} req={st.get('requests')}"
+                             f" +desc={st.get('hidden_desc', 0)} +comment={st.get('hidden_comment', 0)}"
+                             f" +cap={st.get('hidden_caption', 0)} cached={st.get('hidden_cached', 0)}"
+                             f" detail={st.get('detail_videos', 0)}/{st.get('detail_requests', 0)}r")
                 print(f"[ok] {src['id']}: items={st['items']} new={st['new']} dup={st['dup']} noise={st['noise']}{extra}", flush=True)
             except Exception as e:
                 # 실패한 소스의 미완 트랜잭션이 다음 소스 commit에 섞이지 않도록 되돌린다.
@@ -855,7 +1029,10 @@ def main():
     ap.add_argument("--repair-db", action="store_true", help="DB 1회성 정리(mojibake 삭제·winners0·금지문자·ngram 재구축·notes 재시드)")
     ap.add_argument("--youtube-channels", default=str(YOUTUBE_CHANNELS_DEFAULT), help="유튜브 채널 와치리스트 JSON 경로")
     ap.add_argument("--yt-delay", type=float, default=0.6, help="유튜브 요청 간 최소 간격(초)")
-    ap.add_argument("--yt-max-requests", type=int, default=400, help="유튜브 1회 실행 요청 상한(기본 400 = 검색 25 + 채널 190×2)")
+    ap.add_argument("--yt-max-requests", type=int, default=520, help="유튜브 1회 실행 요청 상한(기본 520 = 검색 25 + 채널 RSS·게시물 + 숨은 이벤트 3단 스캔)")
+    ap.add_argument("--yt-desc-days", type=int, default=14, help="숨은 이벤트 2단(설명란 · 추가 요청 0) 스캔 대상: 최근 N일 영상")
+    ap.add_argument("--yt-detail-days", type=int, default=7, help="숨은 이벤트 3단(고정댓글·자동자막, 요청 발생) 스캔 대상: 최근 N일 영상")
+    ap.add_argument("--yt-detail-max-requests", type=int, default=150, help="숨은 이벤트 3단(고정댓글·자막) 1회 실행 요청 상한(영상당 최대 3회)")
     ap.add_argument("--yt-posts-all", action="store_true", help="채널 게시물(/posts)을 격일 대신 매 실행 전 채널 확인")
     ap.add_argument("--yt-max-channels", type=int, default=220, help="와치리스트 자동 누적 상한")
     ap.add_argument("--yt-no-auto-add", action="store_true", help="검색 결과에서 와치리스트 자동 누적 안 함")

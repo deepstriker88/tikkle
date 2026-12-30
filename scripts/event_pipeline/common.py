@@ -970,6 +970,89 @@ def youtube_desc_event(text: str) -> bool:
 
 
 # ──────────────────────────────────────────────────────────────
+# 유튜브 숨은 이벤트 3단 스캔 (2026-12-30)
+#   1단 제목(기존 youtube_event_reason) → 2단 설명란(RSS 동봉 · 추가 요청 0)
+#   → 3단 고정댓글·한국어 자동자막(최근 7일 영상만 · 영상당 최대 3요청).
+#   제목에 이벤트가 없어도 설명란·고정댓글·자막에 '진짜 이벤트 문구'가 있으면 후보로 올린다.
+#   오탐 차단(당첨자 발표·결과 공개·할인 특가 단독·공고/뉴스)은 제목 필터와 동일하게 적용한다.
+# ──────────────────────────────────────────────────────────────
+YT_HIDDEN_EVENT_RE = re.compile(
+    r"이벤트\s*(?:안내|기간|참여|진행|공지|응모|를\s*진행|가\s*진행)|"
+    r"(?:나눔|추첨|경품|기프티콘|기프트\s*카드|상품권|선물|증정|이벤트)"
+    r"\s*(?:이벤트|참여|추첨|증정|안내|진행|응모|나눔|드립니다|드려요)|"
+    r"댓글\s*(?:이벤트|참여|추첨|응모)|"
+    r"구독자\s*(?:이벤트|나눔|추첨|선물|혜택|특별|감사|기념|100|1,?000|천|만|돌파|달성)|"
+    r"팔로워\s*(?:이벤트|기념|감사|돌파|달성|추첨|선물)|"
+    r"(?:경품|상품|선물|기프티콘|상품권)\s*(?:을|를)?\s*(?:증정|추첨|지급|으로|나눔|드립니다|드려요)|"
+    r"(?:증정|드림|나눔)\s*(?:이벤트|합니다|해요|해드려요|해드립니다)|"
+    r"응모\s*(?:방법|기간|하기|하세요|해주세요|해\s*주세요|를\s*위해)|"
+    r"추첨\s*(?:을|으로)?\s*(?:통해|진행|하여)|"
+    r"giveaway|래플|raffle", re.I)
+
+
+def youtube_hidden_event_match(title: str, text: str, max_len: int = 2000) -> str | None:
+    """제목에 이벤트 키워드가 없는 영상의 설명란·고정댓글·자막에서 이벤트 문구를 찾는다.
+
+    통과하면 매칭 조각(≤300자)을, 아니면 None 을 반환한다.
+      · 당첨자 발표·결과 공개(YT_WINNER_RE), 무관 키워드(YT_NOISE_RE),
+        할인·특가 단독 프로모션(YT_PROMO_RE & !YT_GIVEAWAY_RE)은 이벤트로 보지 않는다(제목 필터와 동일).
+      · 줄 단위(설명란·고정댓글)로 먼저 보고, 줄바꿈이 없으면(자막) 매칭 지점 앞뒤 창을 쓴다.
+    """
+    t = str(text or "").replace("\r", "\n").strip()
+    if not t:
+        return None
+    tt = str(title or "")
+    if YT_WINNER_RE.search(tt) or YT_NOISE_RE.search(tt):
+        return None
+    body = t[:max_len]
+    # 문서 첫머리에 이미 발표된 결과 안내가 있으면 오탐으로 본다
+    if YT_WINNER_RE.search(body[:600]):
+        return None
+    lines = [clean(ln) for ln in body.split("\n")]
+    lines = [ln for ln in lines if ln]
+    had_line_match = False
+    for i, ln in enumerate(lines):
+        if not YT_HIDDEN_EVENT_RE.search(ln):
+            continue
+        had_line_match = True
+        if YT_NOISE_RE.search(ln) or YT_WINNER_RE.search(ln):
+            continue
+        if YT_PROMO_RE.search(tt + " " + ln) and not YT_GIVEAWAY_RE.search(ln):
+            continue
+        blk = " ".join(lines[i:i + 3])[:300]
+        return blk.strip() or None
+    if had_line_match:
+        return None
+    # 줄바꿈 없는 텍스트(자동자막): 매칭 지점 앞뒤 창(window)으로 판정
+    flat = " ".join(lines)
+    for m in list(YT_HIDDEN_EVENT_RE.finditer(flat))[:5]:
+        seg = flat[max(0, m.start() - 60): m.end() + 80]
+        if YT_NOISE_RE.search(seg) or YT_WINNER_RE.search(seg):
+            continue
+        if YT_PROMO_RE.search(tt + " " + seg) and not YT_GIVEAWAY_RE.search(seg):
+            continue
+        return seg[:300].strip() or None
+    return None
+
+
+def youtube_hidden_event_reason(title: str, text: str) -> str | None:
+    """youtube_hidden_event_match 의 판정 사유 버전(테스트·디버그용). 통과면 None."""
+    t = str(text or "").strip()
+    if not t:
+        return "yt_hidden_empty"
+    if YT_WINNER_RE.search(str(title or "")) or YT_NOISE_RE.search(str(title or "")):
+        return "yt_offtopic"
+    if youtube_hidden_event_match(title, text):
+        return None
+    body = t[:2000]
+    if YT_WINNER_RE.search(body[:600]):
+        return "yt_hidden_winner"
+    if YT_PROMO_RE.search(str(title or "") + " " + body) and not YT_GIVEAWAY_RE.search(body):
+        return "yt_promo"
+    return "yt_not_event"
+
+
+# ──────────────────────────────────────────────────────────────
 # 정확도 자동 정화 규칙 (2026-12-29 Phase 2)
 # ──────────────────────────────────────────────────────────────
 _YEAR_RE = re.compile(r"(?<!\d)(20[0-9]{2})(?!\d)")

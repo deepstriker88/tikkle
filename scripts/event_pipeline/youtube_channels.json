@@ -1,7 +1,7 @@
 {
  "_comment": "티끌모아 유튜브 와치리스트. channels 배열에 한 줄(handle 또는 channel_id)만 추가하면 다음 실행부터 매일 수집됩니다. group: 공구|IT·가전|데스크테리어|커스텀키보드|생활테크|자동수집|기타",
  "version": 1,
- "updated_at": "2026-12-29T20:27:34+09:00",
+ "updated_at": "2026-12-30T16:10:00+09:00",
  "channels": [
   {
    "channel_id": "UCOn6fXjZG2kxG0mMH6jKlfA",
@@ -1831,6 +1831,114 @@
    "auto": true,
    "added": "2026-12-29",
    "via": "youtube_search:기계식 키보드 나눔"
+  },
+  {
+   "channel_id": "UCZ2lBenV4YTCqIhYX2-vGaQ",
+   "handle": "@aronhwang",
+   "name": "아론황테크튜브",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCdM7PC8KiW2-w_BtEetvfag",
+   "handle": "@previsions",
+   "name": "프리비젼스 김도헌",
+   "group": "음향",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:음향"
+  },
+  {
+   "channel_id": "UCwmT_-agbBfNfHppr9Iugzg",
+   "handle": "@ITtem",
+   "name": "잇템ITtem",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCsaH_yBrLlBhy0tirv6f59A",
+   "handle": "@cdmanii",
+   "name": "씨디맨",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UCcJK4mOfnUh3LZNfWbBPNEQ",
+   "handle": "@reviewleader",
+   "name": "리뷰머장",
+   "group": "기타",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:기타"
+  },
+  {
+   "channel_id": "UCrBpV_pG2kyMMEHCMTNzjAQ",
+   "handle": "@리뷰엉이",
+   "name": "리뷰엉이: Owl's Review",
+   "group": "기타",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:기타"
+  },
+  {
+   "channel_id": "UCplK6C61CDN1wg01mVdQ2Yw",
+   "handle": "@leaderyou",
+   "name": "IT리더 리더유: 리더런",
+   "group": "IT·가전",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:IT·가전"
+  },
+  {
+   "channel_id": "UC2JiWszHO11hfIdCr1id-PA",
+   "handle": "@YongjaTV",
+   "name": "용자티비 YongjaTV",
+   "group": "캠핑",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UC4GhLmaehQDI6yimtdClYWQ",
+   "handle": "@combuycom",
+   "name": "컴바이컴TV",
+   "group": "PC조립",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UC73zlq6lRnQqug9XmlKr63g",
+   "handle": "@ChannelCamping",
+   "name": "채널캠핑 ChannelCamping",
+   "group": "캠핑",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:캠핑"
+  },
+  {
+   "channel_id": "UC48tLxSg6Eq2l6ohEKEQQ8Q",
+   "handle": "@d12com",
+   "name": "데일리컴 Dailycom",
+   "group": "PC조립",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:PC조립"
+  },
+  {
+   "channel_id": "UCeFliFcm55CJifDp3yT_7-g",
+   "handle": "@흰털보아저씨",
+   "name": "흰털보아저씨",
+   "group": "PC조립",
+   "auto": false,
+   "added": "2026-12-30",
+   "via": "discover:PC조립"
   }
  ]
 }

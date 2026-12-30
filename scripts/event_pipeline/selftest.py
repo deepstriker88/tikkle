@@ -824,6 +824,241 @@ def test_anti_scrape_compromise():
     print("ok anti-scrape compromise")
 
 
+def test_youtube_hidden_3stage_scan():
+    """유튜브 숨은 이벤트 3단 스캔 회귀 — 공구왕황부장 12/30 설명란-only 이벤트 · 오탐 차단 · 고정댓글/자막 파서 · 재요청 0회."""
+    import argparse
+    import parsers
+    today = datetime.date(2026, 12, 30)
+
+    # ── 1) 실측 회귀: 공구왕황부장 2026-12-30 영상 — 제목엔 이벤트 문구가 없고 설명란에만 있다
+    hwang_title = "직접 써보니.. 진짜 토 나오는 줄 알았습니다;; 10년 묵은 때까지 싹~ 뽑아내는 코모스 스팟청소기"
+    hwang_desc = "\n".join([
+        "▼코모스 스팟청소기 자세히 보기▼",
+        "툴스24 https://tools24.co.kr/product/detail.html?product_no=10908",
+        "네이버샵 https://mkt.shopping.naver.com/link/6b321bb12877b73b96101665",
+        "",
+        "▼공구왕 황부장이 직접 운영하는 공구 쇼핑몰▼",
+        "툴스24 공구마트 - https://tools24.co.kr",
+        "",
+        "▼구독자 나눔이벤트 참여 안내 (추첨 및 발표 2027년 1월 22일)▼",
+        '1. "구독"을 해주세요(구독자중에서만 선정을 합니다)',
+        "2. 이벤트참여 + 골뱅이를 뺀 메일주소를 남겨주세요",
+        "(댓글 예시) 이벤트참여 adfdgaf 네이버",
+        "",
+        "▼구독과 좋아요는 저희 채널에 가장 강력한 응원이 됩니다▼",
+        "▼목차▼",
+        "0:00 COMOS 습식 전용 스팟 클리너",
+        "8:37 나눔이벤트 안내",
+        "#공구왕황부장 #청소기 #코모스",
+    ])
+    assert cm.youtube_event_reason(hwang_title) == "yt_not_event"
+    hit = cm.youtube_hidden_event_match(hwang_title, hwang_desc)
+    assert hit and "나눔이벤트" in hit, hit
+    assert cm.youtube_hidden_event_reason(hwang_title, hwang_desc) is None
+
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>공구왕황부장</title>
+ <entry><id>yt:video:3b52zPwYaYU</id><yt:videoId>3b52zPwYaYU</yt:videoId>
+  <title>""" + hwang_title + """</title><published>2026-12-30T06:00:24+00:00</published>
+  <media:group><media:description>""" + hwang_desc.replace("&", "&amp;") + """</media:description></media:group></entry>
+</feed>"""
+    items = parsers.youtube_rss_items(rss, today, "공구왕황부장", "UCd1IveTHngTF8ZyQ9f6uchw")
+    assert len(items) == 1 and items[0]["video_id"] == "3b52zPwYaYU", items
+    assert items[0]["published_date"] == datetime.date(2026, 12, 30)
+    # 1단(제목) 파서는 이 영상을 후보로 올리지 않는다(기존 필터 그대로 — 누락 원인 재현)
+    assert parsers.parse_youtube_rss(rss, today, "공구왕황부장") == []
+    # 2단(설명란) 후보 — 경품 오추출(▼공구왕)·마감 오인 없이 이벤트로 올라온다
+    cand = parsers.youtube_video_candidate(items[0], today, "desc", hit)
+    assert cand["url"] == "https://www.youtube.com/watch?v=3b52zPwYaYU", cand["url"]
+    assert cand["how"] == "유튜브 영상 이벤트 — 설명란 확인", cand["how"]
+    assert cand["prize"] == "" and cand["deadline"] == "", (cand["prize"], cand["deadline"])
+    assert "설명란" in cand["note"], cand["note"]
+    rec = col.build_record(cand, {"id": "youtube_channels", "name": "유튜브 채널 와치리스트"}, today)
+    assert rec["noise_reason"] is None and rec["platform"] == "youtube", (rec["noise_reason"], rec["platform"])
+
+    # ── 2) 오탐 차단은 제목 필터와 동일 (당첨자 발표 · 할인 특가 단독 · 공고/뉴스 · 일반 댓글 요청 · 종료)
+    assert cm.youtube_hidden_event_match("전동공구 솔직 리뷰", "지난 구독자 이벤트 당첨자 발표\n당첨되신 분들 축하드립니다") is None
+    assert cm.youtube_hidden_event_match("로봇청소기 할인 특가", "역대급 할인 특가 진행 중! 지금 구매하세요") is None
+    assert cm.youtube_hidden_event_match("2027 청년 지원 사업", "정부 지원 공고 — 이벤트 안내 참고") is None
+    assert cm.youtube_hidden_event_match(hwang_title, "궁금한 점은 댓글로 남겨주세요\n구독과 좋아요는 큰 힘이 됩니다") is None
+    assert cm.youtube_hidden_event_match(hwang_title, "구독자 나눔이벤트 종료된 영상입니다") is None
+    # 할인이라도 추첨·증정 신호가 함께 있으면 통과
+    assert cm.youtube_hidden_event_match("광군제 할인코드", "알리익스프레스 110원 테슬라 추첨 이벤트") is not None
+    # 자막처럼 줄바꿈 없는 텍스트도 구간(window) 매칭으로 잡는다
+    cap_flat = "안녕하세요 오늘은 구독자 나눔 이벤트를 준비했습니다 추첨을 통해 선물을 드립니다"
+    hit_cap = cm.youtube_hidden_event_match(hwang_title, cap_flat)
+    assert hit_cap and ("나눔 이벤트" in hit_cap or "추첨" in hit_cap), hit_cap
+
+    # ── 3) 시청 페이지 HTML 1회 → 댓글 continuation 토큰 · INNERTUBE 키 · 한국어 자막 URL
+    yt_data = {
+        "engagementPanels": [
+            {"engagementPanelSectionListRenderer": {
+                "panelIdentifier": "engagement-panel-comments-section",
+                "content": {"sectionListRenderer": {"contents": [
+                    {"itemSectionRenderer": {"contents": [
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {
+                            "token": "Eg0SCzNiNTJ6UHdZYVlVGAYyVSIu",
+                            "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"}}}}
+                    ]}}
+                ]}}
+            }}
+        ]
+    }
+    yt_pr = {"captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [
+        {"languageCode": "en", "baseUrl": "https://www.youtube.com/api/timedtext?v=x&lang=en"},
+        {"languageCode": "ko", "kind": "asr", "baseUrl": "https://www.youtube.com/api/timedtext?v=x&lang=ko&kind=asr"}]}}}
+    watch_html = ('<html><script>var ytcfg={"INNERTUBE_API_KEY":"AIzaTESTKEY",'
+                  '"INNERTUBE_CLIENT_VERSION":"2.20261222.00.00"};</script>'
+                  '<script>var ytInitialData = ' + json.dumps(yt_data) + ';</script>'
+                  '<script>var ytInitialPlayerResponse = ' + json.dumps(yt_pr) + ';</script></html>')
+    meta = parsers.youtube_watch_meta(watch_html)
+    assert meta["api_key"] == "AIzaTESTKEY" and meta["client_version"] == "2.20261222.00.00", meta
+    assert meta["comments_token"] == "Eg0SCzNiNTJ6UHdZYVlVGAYyVSIu", meta["comments_token"]
+    assert meta["caption_url"].endswith("lang=ko&kind=asr"), meta["caption_url"]
+
+    # ── 4) 고정댓글 — InnerTube /youtubei/v1/next 응답에서 고정댓글 본문만
+    nxt = {
+        "frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+            {"entityKey": "c1", "payload": {"commentEntityPayload": {
+                "properties": {"commentId": "c1", "content": {"content": "🎁 구독자 이벤트!\n댓글로 참여해 주세요"}},
+                "author": {"displayName": "공구왕황부장"}}}}]}},
+        "onResponseReceivedEndpoints": [{"reloadContinuationItemsCommand": {"continuationItems": [
+            {"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {
+                "commentKey": "c1", "pinnedText": "고정된 댓글"}}}},
+            {"commentThreadRenderer": {"commentViewModel": {"commentViewModel": {"commentKey": "c2"}}}}]}}],
+    }
+    pinned = parsers.youtube_pinned_comment(nxt)
+    assert "구독자 이벤트" in pinned, pinned
+    assert cm.youtube_hidden_event_match(hwang_title, pinned) is not None
+    assert parsers.youtube_pinned_comment({"onResponseReceivedEndpoints": []}) == ""
+
+    # ── 5) 자막 timedtext — XML·json3 둘 다 텍스트 추출
+    cap_xml = ('<?xml version="1.0" encoding="utf-8"?><transcript><text start="0" dur="2">안녕하세요</text>'
+               '<text start="2" dur="3">오늘 구독자 나눔 이벤트를 준비했습니다</text></transcript>')
+    cap = parsers.youtube_caption_text(cap_xml)
+    assert "나눔 이벤트" in cap and cm.youtube_hidden_event_match(hwang_title, cap) is not None, cap
+    j3 = json.dumps({"events": [{"segs": [{"utf8": "구독자 이벤트"}]},
+                                 {"segs": [{"utf8": "추첨을 통해 선물을 드립니다"}]}]}, ensure_ascii=False)
+    assert "구독자 이벤트" in parsers.youtube_caption_text(j3)
+
+    # ── 6) 수집 흐름(모의 세션) — 2단 설명란 → 3단 고정댓글 매칭 → DB 기록 → 재실행 시 재요청 0회
+    class _Resp:
+        def __init__(self, body="", status=200):
+            self.status_code = status
+            self._body = body
+            self.headers = {"content-type": "text/xml; charset=utf-8"}
+            self.text = body
+            self.content = body.encode("utf-8")
+            self.encoding = "utf-8"
+            self.apparent_encoding = "utf-8"
+
+    rss2 = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>공구왕황부장</title>
+ <entry><id>yt:video:3b52zPwYaYU</id><yt:videoId>3b52zPwYaYU</yt:videoId>
+  <title>""" + hwang_title + """</title><published>2026-12-30T06:00:24+00:00</published>
+  <media:group><media:description>""" + hwang_desc.replace("&", "&amp;") + """</media:description></media:group></entry>
+ <entry><id>yt:video:DETAILVID01</id><yt:videoId>DETAILVID01</yt:videoId>
+  <title>전동공구 솔직 리뷰</title><published>2026-12-29T06:00:00+00:00</published>
+  <media:group><media:description>리뷰입니다</media:description></media:group></entry>
+ <entry><id>yt:video:OLDVID00001</id><yt:videoId>OLDVID00001</yt:videoId>
+  <title>한달 전 영상 리뷰</title><published>2026-11-01T06:00:00+00:00</published>
+  <media:group><media:description>구독자 나눔이벤트 참여 안내</media:description></media:group></entry>
+</feed>"""
+    detail_html = ('<html><script>var ytcfg={"INNERTUBE_API_KEY":"AIzaTESTKEY",'
+                   '"INNERTUBE_CLIENT_VERSION":"2.20261222.00.00"};</script>'
+                   '<script>var ytInitialData = ' + json.dumps(yt_data) + ';</script>'
+                   '<script>var ytInitialPlayerResponse = ' + json.dumps(yt_pr) + ';</script></html>')
+
+    class _Sess:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, params=None, timeout=None):
+            self.calls.append(("GET", url))
+            if "feeds/videos.xml" in url:
+                return _Resp(rss2)
+            if "/posts" in url:
+                return _Resp("<html></html>")
+            if "watch?v=3b52zPwYaYU" in url:
+                return _Resp("<html></html>")  # 설명란에서 이미 매칭 → 시청 페이지 요청 없어야 정상
+            if "watch?v=DETAILVID01" in url:
+                return _Resp(detail_html)
+            if "api/timedtext" in url:
+                return _Resp(cap_xml)
+            return _Resp("", 404)
+
+        def post(self, url, params=None, json=None, timeout=None):
+            self.calls.append(("POST", url))
+            return _Resp(to_json(nxt))
+
+    def to_json(o):
+        return __import__("json").dumps(o, ensure_ascii=False)
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        conn = col.connect(td / "seen.db")
+        jpath = td / "yt.json"
+        jpath.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCd1IveTHngTF8ZyQ9f6uchw", "handle": "@Hwangbujang", "name": "공구왕황부장"}]},
+            ensure_ascii=False), encoding="utf-8")
+        args = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath),
+                                  yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                  yt_detail_max_requests=20)
+        watch = col.load_youtube_channels(jpath, conn=conn)
+        sess = _Sess()
+        budget = {"requests": 0, "max": 200}
+        last_req = [0.0]
+        cands, st = col.collect_youtube_channels(sess, {"id": "youtube_channels", "name": "유튜브 채널 와치리스트"},
+                                                 today, args, last_req, budget, watch, conn=conn)
+        urls = {c["url"] for c in cands}
+        assert "https://www.youtube.com/watch?v=3b52zPwYaYU" in urls, urls          # 2단 설명란
+        assert "https://www.youtube.com/watch?v=DETAILVID01" in urls, urls          # 3단 고정댓글
+        assert "https://www.youtube.com/watch?v=OLDVID00001" not in urls, urls      # 14일 초과는 스캔 대상 아님
+        hows = {c["url"]: c["how"] for c in cands}
+        assert hows["https://www.youtube.com/watch?v=DETAILVID01"] == "유튜브 영상 이벤트 — 고정댓글 확인", hows
+        assert st["hidden_desc"] == 1 and st["hidden_comment"] == 1, st
+        # 시청 페이지는 DETAILVID01 한 번만 요청(설명란에서 잡힌 영상은 시청 페이지 요청 없음)
+        watch_calls = [u for m, u in sess.calls if "watch?v=" in u]
+        assert watch_calls == ["https://www.youtube.com/watch?v=DETAILVID01"], watch_calls
+        rows = {r["video_id"]: dict(r) for r in conn.execute(
+            "SELECT video_id, verdict, stage FROM youtube_video_scan").fetchall()}
+        assert rows["3b52zPwYaYU"]["verdict"] == "event" and rows["3b52zPwYaYU"]["stage"] == "desc", rows
+        assert rows["DETAILVID01"]["verdict"] == "event" and rows["DETAILVID01"]["stage"] == "comment", rows
+        assert "OLDVID00001" not in rows, rows  # 오래된 영상은 기록하지 않고 매번 조용히 건너뜀
+
+        # 재실행: 검사 완료 video_id 는 시청 페이지·댓글·자막 재요청 0회 — 후보는 캐시로 그대로 재출력
+        sess2 = _Sess()
+        budget2 = {"requests": 0, "max": 200}
+        watch2 = col.load_youtube_channels(jpath, conn=conn)
+        cands2, st2 = col.collect_youtube_channels(sess2, {"id": "youtube_channels"},
+                                                   today, args, last_req, budget2, watch2, conn=conn)
+        assert {c["url"] for c in cands2} == {"https://www.youtube.com/watch?v=3b52zPwYaYU",
+                                              "https://www.youtube.com/watch?v=DETAILVID01"}, cands2
+        assert not [u for m, u in sess2.calls if "watch?v=" in u or "youtubei" in u or "timedtext" in u], sess2.calls
+        assert st2["hidden_cached"] >= 2, st2
+
+        # 3단 요청 상한 0이면 시청 페이지 요청 없이 대기(다음 실행 재시도 — none 으로 굳히지 않는다)
+        sess3 = _Sess()
+        conn2 = col.connect(td / "seen2.db")
+        jpath3 = td / "yt3.json"
+        jpath3.write_text(json.dumps({"version": 1, "channels": [
+            {"channel_id": "UCd1IveTHngTF8ZyQ9f6uchw", "name": "공구왕황부장"}]}, ensure_ascii=False), encoding="utf-8")
+        args3 = argparse.Namespace(yt_delay=0.0, timeout=5.0, dry_run=False, youtube_channels=str(jpath3),
+                                   yt_posts_all=False, yt_desc_days=14, yt_detail_days=7,
+                                   yt_detail_max_requests=0)
+        watch3 = col.load_youtube_channels(jpath3, conn=conn2)
+        c3, st3 = col.collect_youtube_channels(sess3, {"id": "youtube_channels"}, today, args3, last_req,
+                                               {"requests": 0, "max": 200}, watch3, conn=conn2)
+        assert [c["url"] for c in c3] == ["https://www.youtube.com/watch?v=3b52zPwYaYU"], [c["url"] for c in c3]
+        assert not [u for m, u in sess3.calls if "watch?v=" in u], sess3.calls
+        assert conn2.execute("SELECT COUNT(*) FROM youtube_video_scan WHERE video_id='DETAILVID01'").fetchone()[0] == 0
+        conn2.close()
+        conn.close()
+    print("ok youtube hidden 3stage scan")
+
+
 def main():
     test_url_key()
     test_flags_and_prize()
@@ -832,6 +1067,7 @@ def main():
     test_noise_filter()
     test_youtube_filter_and_urls()
     test_youtube_parsers()
+    test_youtube_hidden_3stage_scan()
     test_accuracy_sanitize()
     test_dedupe_two_fingerprints()
     test_dedupe_no_false_positive()

@@ -962,8 +962,21 @@ def youtube_search_channels(text: str, today, query: str = "") -> list[dict]:
     return [ch for _, ch in _yt_search_entries(text, today, query)]
 
 
-def parse_youtube_rss(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
-    """채널 RSS(최신 15개 업로드) — 제목(또는 설명 앞부분)에 이벤트 문구가 있는 영상만."""
+_YT_STAGE_LABEL = {"desc": "설명란", "comment": "고정댓글", "caption": "자동자막"}
+_YT_STAGE_HOW = {
+    "desc": "유튜브 영상 이벤트 — 설명란 확인",
+    "comment": "유튜브 영상 이벤트 — 고정댓글 확인",
+    "caption": "유튜브 영상 이벤트 — 자막 확인",
+}
+
+
+def youtube_rss_items(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
+    """채널 RSS(최신 15개 업로드) 전체 엔트리 — 1단(제목)·2단(설명란)·3단(고정댓글·자막) 스캔 공용.
+
+    각 항목: video_id, title, published(YYYY-MM-DD), published_date, description(공백 정리),
+             lines(설명란 원문 줄 목록 — 줄 단위 매칭용), url, channel_name, channel_id
+    최근 60일을 넘긴 영상은 버린다(채널 RSS 는 최신 15개라 오래된 영상이 섞여 들어온다).
+    """
     import xml.etree.ElementTree as ET
     try:
         root = ET.fromstring(text)
@@ -980,26 +993,210 @@ def parse_youtube_rss(text: str, today, channel_name: str = "", channel_id: str 
         if not vid or not title:
             continue
         published = clean((e.findtext("a:published", "", ns) or "")[:10])
-        # 최근 60일 이내 업로드만(채널 RSS 는 최신 15개라 오래된 영상이 섞여 들어옴)
+        pub_d = None
         try:
             pub_d = datetime.date.fromisoformat(published) if published else None
             if pub_d and (today - pub_d).days > 60:
                 continue
         except Exception:
             pass
-        desc = clean(e.findtext("media:group/media:description", "", ns) or "")
-        if cm.youtube_event_reason(title) is not None:
-            continue
+        raw_desc = e.findtext("media:group/media:description", "", ns) or ""
+        lines = [" ".join(x.split()) for x in html.unescape(raw_desc).replace("\r", "\n").split("\n")]
+        lines = [x for x in lines if x]
+        desc = clean(" ".join(lines))
+        out.append({"video_id": vid, "title": title, "published": published, "published_date": pub_d,
+                    "description": desc, "lines": lines,
+                    "url": f"https://www.youtube.com/watch?v={vid}",
+                    "channel_name": cname, "channel_id": channel_id})
+    return out
+
+
+def youtube_video_candidate(item: dict, today, stage: str = "title", snippet: str = "") -> dict:
+    """RSS 항목 1개 → 이벤트 후보 dict. stage=title 이면 기존 1단(제목) 동작 그대로.
+
+    숨은 이벤트(desc/comment/caption)는 매칭 조각(snippet)을 본문으로 써서 경품·마감을 추출한다
+    (설명란 전체를 넣으면 '공구왕' 같은 브랜드명이 경품으로 오추출되기 때문).
+    """
+    cname = item["channel_name"]
+    title = item["title"]
+    desc = item["description"]
+    if stage == "title":
         body = f"{title} {desc[:600]}"
-        out.append(C(
+        return C(
             org=cname, title=title, prize=yt_extract_prize(_yt_prize_body(body, cname)),
             deadline=yt_extract_deadline(body, today), how=_YT_HOW_VIDEO,
-            url=f"https://www.youtube.com/watch?v={vid}", channel="유튜브", media_hint="유튜브이벤트",
-            note=clean(f"채널 RSS · 게시:{published}"),
+            url=item["url"], channel="유튜브", media_hint="유튜브이벤트",
+            note=clean(f"채널 RSS · 게시:{item['published']}"),
             # 설명란의 참여 조건(구매 후 인증 필수·회원가입 등)을 플래그로 보존 — 본문은 note 로 넘어가지 않는다
             extra_flags=cm.detect_flags(f"{title} {desc}"),
-        ))
+        )
+    snip = clean(snippet or "")
+    label = _YT_STAGE_LABEL.get(stage, stage)
+    return C(
+        org=cname, title=title,
+        prize=yt_extract_prize(_yt_prize_body(snip, cname)),
+        deadline=yt_extract_deadline(f"{title} {desc[:600]} {snip}", today),
+        how=_YT_STAGE_HOW.get(stage, _YT_HOW_VIDEO),
+        url=item["url"], channel="유튜브", media_hint="유튜브이벤트",
+        note=clean(f"채널 RSS · 게시:{item['published']} · {label} 매칭"),
+        extra_flags=cm.detect_flags(f"{title} {snip}"),
+    )
+
+
+def parse_youtube_rss(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
+    """채널 RSS(최신 15개 업로드) — 제목(또는 설명 앞부분)에 이벤트 문구가 있는 영상만."""
+    out = []
+    for it in youtube_rss_items(text, today, channel_name, channel_id):
+        if cm.youtube_event_reason(it["title"]) is not None:
+            continue
+        out.append(youtube_video_candidate(it, today, "title"))
     return out
+
+
+def _yt_script_json(text: str, key: str):
+    """페이지 HTML 에 박힌 var ytInitialData / ytInitialPlayerResponse JSON 블록 추출."""
+    t = text or ""
+    start = 0
+    while True:
+        i = t.find(key, start)
+        if i < 0:
+            return None
+        j = t.find("{", i + len(key))
+        between = t[i + len(key):j] if j >= 0 else ""
+        # 키와 '{' 사이에 JSON 할당이 아닌 문자가 끼면(예: 설정 키 목록) 다음 출현으로 넘어간다
+        if j >= 0 and len(between) <= 4 and ";" not in between and "\n" not in between:
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(t, j)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+        start = i + len(key)
+
+
+def youtube_watch_meta(text: str) -> dict:
+    """시청 페이지 HTML 1회로 3단 스캔용 정보만 뽑는다(0토큰).
+
+    · comments_token : 고정댓글 조회용 InnerTube continuation 토큰(ytInitialData)
+    · api_key / client_version : /youtubei/v1/next POST 에 필요
+    · caption_url : 한국어 자막(자동생성 우선) timedtext baseUrl(ytInitialPlayerResponse)
+    """
+    t = text or ""
+    out = {"comments_token": "", "api_key": "", "client_version": "", "caption_url": ""}
+    m = re.search(r'"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"', t)
+    if m:
+        out["api_key"] = m.group(1)
+    m = re.search(r'"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"', t)
+    if m:
+        out["client_version"] = m.group(1)
+    data = _yt_script_json(t, "ytInitialData")
+    if isinstance(data, dict):
+        for panel in data.get("engagementPanels") or []:
+            p = (panel or {}).get("engagementPanelSectionListRenderer") or {}
+            if p.get("panelIdentifier") != "engagement-panel-comments-section":
+                continue
+            try:
+                tok = (p["content"]["sectionListRenderer"]["contents"][0]["itemSectionRenderer"]
+                       ["contents"][0]["continuationItemRenderer"]["continuationEndpoint"]
+                       ["continuationCommand"]["token"])
+            except Exception:
+                tok = ""
+            if tok:
+                out["comments_token"] = str(tok)
+                break
+        if not out["comments_token"]:
+            # 패널 구조가 달라도 댓글 continuation(=WATCH_NEXT) 토큰이 있으면 잡는다
+            for c in _yt_walk(data, "continuationCommand"):
+                if not isinstance(c, dict) or not c.get("token"):
+                    continue
+                if c.get("request") == "CONTINUATION_REQUEST_TYPE_WATCH_NEXT":
+                    out["comments_token"] = str(c["token"])
+                    break
+    pr = _yt_script_json(t, "ytInitialPlayerResponse")
+    if isinstance(pr, dict):
+        tracks = (((pr.get("captions") or {}).get("playerCaptionsTracklistRenderer") or {})
+                  .get("captionTracks") or [])
+        ko_asr = ko_any = None
+        for tr in tracks:
+            if not isinstance(tr, dict) or tr.get("languageCode") != "ko":
+                continue
+            if tr.get("kind") == "asr" and ko_asr is None:
+                ko_asr = tr
+            elif ko_any is None:
+                ko_any = tr
+        pick = ko_asr or ko_any
+        if pick and pick.get("baseUrl"):
+            out["caption_url"] = str(pick["baseUrl"])
+    return out
+
+
+def youtube_pinned_comment(data) -> str:
+    """InnerTube /youtubei/v1/next (댓글 continuation) 응답에서 고정댓글 본문만 추출."""
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:
+            return ""
+    if not isinstance(data, dict):
+        return ""
+    ents = {}
+    for m in ((data.get("frameworkUpdates") or {}).get("entityBatchUpdate") or {}).get("mutations") or []:
+        p = (m or {}).get("payload") or {}
+        if isinstance(p, dict) and "commentEntityPayload" in p:
+            ents[m.get("entityKey")] = p["commentEntityPayload"]
+    pinned_vms = []
+    for ep in data.get("onResponseReceivedEndpoints") or []:
+        items = (((ep or {}).get("reloadContinuationItemsCommand") or {}).get("continuationItems")
+                 or ((ep or {}).get("appendContinuationItemsAction") or {}).get("continuationItems")
+                 or [])
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            ctr = it.get("commentThreadRenderer") or {}
+            if not isinstance(ctr, dict):
+                continue
+            # 구형 구조: comment.commentRenderer + pinnedCommentBadge
+            cr = (ctr.get("comment") or {}).get("commentRenderer") or {}
+            if isinstance(cr, dict) and cr.get("pinnedCommentBadge"):
+                txt = clean(_yt_runs(cr.get("contentText")))
+                if txt:
+                    return txt
+            vm = ((ctr.get("commentViewModel") or {}).get("commentViewModel") or {})
+            if not isinstance(vm, dict) or not vm:
+                continue
+            if vm.get("pinnedText") or vm.get("renderingPriority") == "RENDERING_PRIORITY_PINNED_COMMENT":
+                pinned_vms.append(vm)
+    for vm in pinned_vms:
+        key = str(vm.get("commentKey") or vm.get("commentId") or "")
+        pe = ents.get(key)
+        if isinstance(pe, dict):
+            t = (((pe.get("properties") or {}).get("content") or {}).get("content") or "")
+            if t:
+                return clean(t)
+    return ""
+
+
+def youtube_caption_text(body: str) -> str:
+    """timedtext 응답(기본 XML 또는 fmt=json3)에서 자막 텍스트만 이어 붙인다."""
+    t = (body or "").strip()
+    if not t:
+        return ""
+    if t.startswith("{"):
+        try:
+            d = json.loads(t)
+            segs = []
+            for ev in d.get("events") or []:
+                for s in ev.get("segs") or []:
+                    u = s.get("utf8") or ""
+                    if u and u.strip():
+                        segs.append(u)
+            return clean(" ".join(segs))
+        except Exception:
+            pass
+    out = []
+    for m in re.finditer(r"<text[^>]*>(.*?)</text>", t, re.S):
+        out.append(html.unescape(re.sub(r"<[^>]+>", " ", m.group(1))))
+    return clean(" ".join(out))
 
 
 def parse_youtube_posts(text: str, today, channel_name: str = "", channel_id: str = "") -> list[dict]:
