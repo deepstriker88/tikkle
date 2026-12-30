@@ -717,6 +717,38 @@ def test_codex_p2_review_4_regressions():
     print("ok codex-p2#3 winner announcement notice filtered")
 
 
+def test_ssalmuk_parsers():
+    """쌀먹닷컴 경품정보(목록/상세 JSON) 파서 — 태그→channel·마감·경품·원문 URL·잡담 제외."""
+    import parsers
+    today = datetime.date(2026, 12, 30)
+    lst = {"result": True, "data": {"count": 3, "list": [
+        {"code": "B261230166", "subject": "[브랜드A] 댓글 이벤트 (~1/8)", "filterName": "SNS/댓글",
+         "categoryNameKr": "경품", "registDate": "12:32"},
+        {"code": "B261230115", "subject": "2026 마무리~", "filterName": None,
+         "categoryNameKr": "잡담", "registDate": "09:19"},
+        {"code": "B261230163", "subject": "[브랜드B] 체험단 50명 모집 (~01/05)", "filterName": "응모/체험단",
+         "categoryNameKr": "경품", "registDate": "12:29"},
+    ]}}
+    c = parsers.parse_ssalmuk(json.dumps(lst, ensure_ascii=False), today)
+    assert len(c) == 2 and c[0]["org"] == "브랜드A" and c[0]["channel"] == "SNS/댓글", c
+    assert c[0]["deadline"] == "2027-01-08", c[0]["deadline"]
+    assert c[0]["url"].endswith("/detail?code=B261230166") and c[0]["detail_id"] == "B261230166", c[0]
+    assert c[1]["channel"] == "응모/체험단" and c[1]["deadline"] == "2027-01-05", c[1]
+    detail = {"result": True, "data": {"code": "B261230166", "subject": "x", "contentList": [{"content": (
+        '<p>[이벤트 바로가기]<a href="https://www.instagram.com/p/DhYCRjGk13W/" target="_blank">link</a></p>'
+        '<p>[경품] 커피 기프티콘 (10명)</p><p>[마감] 2027.01.08</p>'
+        '<p>[당첨 발표] 2027.01.09</p><p>[참여 방법]</p><p>댓글 작성 https://example.com/x</p>')}]}}
+    d = parsers.parse_ssalmuk_detail(json.dumps(detail, ensure_ascii=False), today)
+    assert d["url"] == "https://www.instagram.com/p/DhYCRjGk13W/", d
+    assert d["prize"] == "커피 기프티콘 (10명)" and d["deadline"] == "2027-01-08" and d["announce"] == "2027-01-09", d
+    assert d["how"] == "댓글 작성" and "http" not in d["how"], d
+    # 집계 사이트(쌀먹닷컴) URL 은 공식 원문으로 인정하지 않는다
+    assert cm.official_url_kind("https://ssalmuk.com/community/CATE_community225/detail?code=B1") is None
+    rec = col.build_record(c[0], {"id": "ssalmuk", "name": "쌀먹닷컴 경품정보"}, today)
+    assert rec["title"] and rec["platform"] in ("instagram", "survey"), rec["platform"]
+    print("ok ssalmuk parsers")
+
+
 def main():
     test_url_key()
     test_flags_and_prize()
@@ -733,6 +765,7 @@ def main():
     test_sources_registry()
     test_codex_pr1_review_6_regressions()
     test_codex_p2_review_4_regressions()
+    test_ssalmuk_parsers()
     print("ALL SELFTESTS PASSED")
 
 

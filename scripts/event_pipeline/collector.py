@@ -224,14 +224,14 @@ def robots_allowed(conn, url: str, session: requests.Session, timeout: float, de
 
 
 def polite_get(session: requests.Session, url: str, timeout: float, delay: float,
-               last_req: list[float], retries: int = 1) -> requests.Response:
+               last_req: list[float], retries: int = 1, headers: dict | None = None) -> requests.Response:
     last_err = None
     for attempt in range(retries + 1):
         wait = delay - (time.time() - last_req[0])
         if wait > 0:
             time.sleep(wait)
         try:
-            r = session.get(url, timeout=timeout)
+            r = session.get(url, timeout=timeout, headers=headers) if headers else session.get(url, timeout=timeout)
             last_req[0] = time.time()
             if r.status_code >= 500 and attempt < retries:
                 time.sleep(max(delay, 2.0))
@@ -730,7 +730,8 @@ def run_collect(args) -> dict:
                             if not allowed_d:
                                 continue
                             try:
-                                dr = polite_get(session, durl, args.timeout, args.delay, last_req)
+                                dr = polite_get(session, durl, args.timeout, args.delay, last_req,
+                                                headers=detail.get("headers"))
                             except Exception:
                                 continue
                             if dr.status_code != 200:
@@ -744,6 +745,10 @@ def run_collect(args) -> dict:
                                 cand["deadline"] = upd["deadline"]
                             if upd.get("prize") and not cand.get("prize"):
                                 cand["prize"] = upd["prize"]
+                            if upd.get("announce") and not cand.get("announce"):
+                                cand["announce"] = upd["announce"]
+                            if upd.get("how") and not cand.get("how"):
+                                cand["how"] = upd["how"]
                         st["detail_ok"] = d_ok
                 for cand in cands:
                     rec = build_record(cand, src, today)
